@@ -1,0 +1,56 @@
+# NOTICE — Silly Moves
+
+This repository contains **Silly Moves** (`sillymoves`), an independent, clean-room
+third-person player animation mod for [Horizon](https://github.com/horizon-rust/horizon)
+26.3.
+
+## Licence
+
+The code and animation math are original work by Awin-G and are licensed under the MIT
+License; the full text is in `LICENSE`. There is no third-party source code, crate
+beyond the Horizon SDK API, data table or asset in this project.
+
+## Upstream and clean-room statement
+
+- **Inspired by:** [Silly Moves](https://modrinth.com/mod/silly-moves) by Craftandoof, a
+  Minecraft Java Edition resource pack for the EMF/ETF mods, licensed **All Rights
+  Reserved**.
+- This project is **not a port or a translation** of that resource pack, and is not
+  affiliated with, sponsored or endorsed by Craftandoof or the Silly Moves authors.
+- **Nothing from the original is included, copied, adapted or redistributed:** no code,
+  models, textures, animation files (`.jem` or otherwise), sounds, icons or language
+  text. The original pack's All-Rights-Reserved licence permits no reuse, and none is
+  taken.
+- The mod is a new implementation for Horizon's `living_model_posed` pose hook. Its
+  animations are hand-written pose offsets, not data derived from the original pack. It
+  does not contain the original resource pack and does not require it.
+- The name "Silly Moves" is kept as a tribute to the original. If the original author or
+  the Horizon registry asks for a different name, the project will be renamed.
+
+## Horizon and the registry
+
+Horizon is an independent project. This mod is an add-on for it and is not affiliated
+with or endorsed by the Horizon maintainers. The engine hook points, build tooling and
+SDK belong to Horizon / horizon-rust and are used unmodified. A registry listing is not
+an endorsement by the Horizon project (see the Horizon mod policy).
+
+## No Mojang assets
+
+No Minecraft, Mojang or Microsoft code, textures, models, sounds, language files, recipes,
+enchantment tables or other game data are included in this project. Screenshots show the
+vanilla game world rendered from a player's own copy of the game, which is normal for mod
+screenshots; the icons in this repository are original artwork. Minecraft is a trademark
+of Mojang Synergies AB / Microsoft.
+
+## Network and data
+
+The mod is client-side only. It reads the configuration file `config/sillymoves.txt` in
+the game directory, writes it when the `G` toggle is used or a default is saved, and
+otherwise only reads the player state exposed through Horizon's documented mod API. It
+does not open network connections, read files it was not given, spawn processes or send
+anything to servers.
+
+## Screenshots
+
+The screenshots in `screenshots/` are original captures taken in isolated test worlds by
+the project author. They contain no assets from the original Silly Moves resource pack.

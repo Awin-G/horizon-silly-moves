@@ -1,0 +1,17 @@
+id = "sillymoves"
+name = "Silly Moves"
+version = "0.1.0"
+description = "Unofficial clean-room rewrite: self-designed third-person player animations for Horizon (idle breathing, walk/run arm swing, jump/fall/land, sneak, low health, hurt, swim, crawl, climb, elytra, riding, head motions). No assets or code from the original resource pack."
+authors = ["Awin-G"]
+license = "MIT"
+license_url = "https://github.com/Awin-G/horizon-silly-moves/blob/main/LICENSE"
+homepage = "https://github.com/Awin-G/horizon-silly-moves"
+credits = "Inspired by the idea of 'Silly Moves' by Craftandoof (All Rights Reserved). Independent clean-room rewrite; no upstream code, models, animation data, textures, sounds, icons or language text are included. Not affiliated with or endorsed by Craftandoof."
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "c666da0ce8ba97d5542e9d321d40f9df10455e29"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

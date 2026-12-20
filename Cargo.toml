@@ -1,0 +1,12 @@
+[package]
+name = "mod-silly-moves"
+version = "0.1.0"
+edition = "2024"
+authors = ["Awin-G"]
+license = "MIT"
+description = "Unofficial clean-room rewrite of Silly Moves-style third-person player animations for Horizon."
+
+[dependencies]
+# The pinned SDK is fetched into .horizon/sdk by `cargo horizon-mod`; the game's
+# native build compiles this crate against the same prebuilt API libraries.
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }

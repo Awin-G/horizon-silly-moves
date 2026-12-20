@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install cargo-horizon-mod for the pinned Horizon commit
+        run: |
+          REV="$(python3 -c 'import tomllib; print(tomllib.load(open("horizon-mod.toml", "rb"))["native"]["horizon"])')"
+          cargo install --locked --git https://github.com/horizon-rust/horizon --rev "$REV" cargo-horizon-mod
+
+      - name: Build, check and name the package
+        shell: bash
+        run: |
+          set +e
+          cargo horizon-mod build > build.log 2>&1
+          code=$?
+          set -e
+          cat build.log
+          KNOWN='uses game-modifying native features ([[native.mixin]]) which are not yet supported by direct `cargo horizon-mod build`'
+          if [ "$code" -ne 0 ] && ! grep -qF "$KNOWN" build.log; then
+            echo "::error::cargo horizon-mod build failed for a reason other than the known mixin-packaging message"
+            exit "$code"
+          fi
+          ID="$(python3 -c 'import tomllib; print(tomllib.load(open("horizon-mod.toml", "rb"))["id"])')"
+          NAME="$(python3 -c 'import tomllib; print(tomllib.load(open("horizon-mod.toml", "rb"))["name"])')"
+          VER="$(python3 -c 'import tomllib; print(tomllib.load(open("horizon-mod.toml", "rb"))["version"])')"
+          test -f "target/horizon-mod/${ID}.hmod"
+          echo "hmod written (build exit code: $code)"
+          unzip -l "target/horizon-mod/${ID}.hmod" | tee package-files.txt
+          if grep -q 'enchant_data.rs' package-files.txt; then
+            echo "::error::the package still contains the static enchantment table (enchant_data.rs)"
+            exit 1
+          fi
+          cargo horizon-mod check "target/horizon-mod/${ID}.hmod"
+          cp "target/horizon-mod/${ID}.hmod" "${ID}-${VER}.hmod"
+          ls -l "${ID}-${VER}.hmod"
+          sha256sum "${ID}-${VER}.hmod" | tee "${ID}-${VER}.hmod.sha256"
+          echo "ASSET=${ID}-${VER}.hmod" >> "$GITHUB_ENV"
+          echo "TAG=v${VER}" >> "$GITHUB_ENV"
+          echo "TITLE=${NAME} ${VER}" >> "$GITHUB_ENV"
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" "$ASSET" --clobber             || gh release create "$TAG" "$ASSET" --title "$TITLE" --notes-file CHANGELOG.md
+          gh release view "$TAG" --json tagName,url,assets

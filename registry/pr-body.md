@@ -1,6 +1,6 @@
 **Project:** `sillymoves` (new native mod)
 
-**File:** <RELEASE_URL>
+**File:** https://github.com/Awin-G/horizon-silly-moves/releases/download/v0.1.0/sillymoves-0.1.0.hmod
 
 New project entry `mods/sillymoves.toml` and icon `icons/sillymoves.png`.
 
@@ -34,8 +34,8 @@ second box (which is about ports and translations) does not apply.
 
 ### Details
 
-- **Release asset:** `sillymoves-0.1.0.hmod`, <SIZE> bytes, SHA-256 `<SHA256>`, attached
-  to tag `v0.1.0`: <RELEASE_URL>
+- **Release asset:** `sillymoves-0.1.0.hmod`, 87755 bytes, SHA-256 `7d17066dc99fcc8425ce03b62278588dbb966b63dad4755f207413e8ebf44ac3`, attached
+  to tag `v0.1.0`: https://github.com/Awin-G/horizon-silly-moves/releases/download/v0.1.0/sillymoves-0.1.0.hmod
 - **Format:** `native-1/c666da0ce8ba97d5542e9d321d40f9df10455e29/e59da9094f0c2fdda6c627fe9eff22dec6a906f0`,
   portable. No mixins or modules are compiled in; `e59da909` is the list-backed mixins
   pin in `[native]` (the same pin the open `tectonic_reworked` entry uses).
@@ -45,16 +45,21 @@ second box (which is about ports and translations) does not apply.
   and reports it as `portable`, unsigned. Checker output:
 
   ```text
-  <CHECK_OUTPUT>
+    sillymoves 0.1.0 (native-mod, format native-1/c666da0ce8ba97d5542e9d321d40f9df10455e29/e59da9094f0c2fdda6c627fe9eff22dec6a906f0, for 26.3)
+    87755 bytes, SHA-256 7d17066dc99fcc8425ce03b62278588dbb966b63dad4755f207413e8ebf44ac3, unsigned
+    native source: unsandboxed; not executed by the registry check. Compile and test against the exact pinned Horizon and Mixins revisions before review.
+  Nightly compatibility: portable. Carries forward automatically across Nightlies while the API items it uses stay unchanged. No daily rebuild needed.
   ```
 
 - **Official launcher:** staged into an isolated official Horizon launcher **0.2.111**
   home (Nightly `c666da0`), validated and native-built by the launcher from the source
-  package (`native-c666da0-<BUILD>`, `left_out: []`, API-only path), and run in a test
+  package (`native-c666da0-90ca76de0ceb`, `left_out: []`, API-only path), and run in a test
   world. Idle, walk, run, jump, sneak, hurt and the `G` toggle were captured in the
-  repository's `screenshots/` (`01`–`07`). The repository goes public with this
-  submission, so the capture used the launcher's staged-source path rather than a live
-  `Add from GitHub` fetch; a release asset is attached to `v0.1.0` for that flow.
+  repository's `screenshots/` (`01`–`07`). The capture used the launcher's staged-source
+  path; after the release was published, `mods add-github
+  https://github.com/Awin-G/horizon-silly-moves` on 0.2.111 installed the release asset
+  (SHA-256 matched) and `native-build` produced `native-c666da0-b4a9b3f6c31b`
+  (`left_out: []`, API-only path).
 - **Source:** <https://github.com/Awin-G/horizon-silly-moves> (MIT; `LICENSE`, `NOTICE`).
   No Minecraft/Mojang code, assets or data; no third-party code.
 - **Licence and attribution:** code and animation math by Awin-G, MIT. Inspired by Silly

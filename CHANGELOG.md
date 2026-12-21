@@ -22,8 +22,9 @@ low-health sneak and crawl variants, and corrects the README's upstream 0.5.1 sc
   the separate first-person hand pass draws the hand and item (so a held apple, spyglass
   or shield appears once); the cape is hidden by name (it has no layer switch). The body
   is drawn 0.22 blocks behind the camera along the player's facing, so the torso does not
-  plaster over the view when looking down; the arms, torso and legs stay visible (walk/run
-  arm swing, steps, sneak, low-health and item-use body motion). F5, spectator, sleeping
+  plaster over the view when looking down; the arms, torso and legs stay (walk/run arm
+  swing, sneak, low-health and item-use body motion; on flat ground the legs and feet are
+  largely hidden by the torso, and the full body is seen in F5). F5, spectator, sleeping
   and the death screen are left to vanilla and do not ask the hook; with `enabled: false`
   or `first_person_body: false` first person is exactly as in 0.3.0.
 - **Wading and floating layers (`swim` group).** Original motion for standing in water:
@@ -78,30 +79,56 @@ low-health sneak and crawl variants, and corrects the README's upstream 0.5.1 sc
   now lists `hook:render_first_person_body` (plus its fields) and keeps `hook:get_arm_pose`
   at contract v2 (hash matching the pinned SDK).
 - Official launcher **0.2.111** (Nightly `c666da0`, isolated launcher home and game
-  folder; local `.hmod` install, `native-c666da0-34a7263fe814`, prebuilt game / API-only
-  path): an 18-key config loaded with `first_person_body` off and `G` wrote the 19-key
-  file with `"first_person_body": false`; `first_person_body: true` was captured at eye
-  level (no head/helmet clipping, HUD normal, only the vanilla hand and apple), looking
-  down at 55–85° (HUD hidden: arms/shoulders at 60°, chest/arms/legs at 72°, the whole
-  body at 85°), walking and sprinting (`sprinting: true`), sneaking, low health, item use
-  with the apple (`using {slot:0, ticks:19}`), spyglass and shield (one item each; no
+  folder; prebuilt game / API-only path): the dev smoke package (120,845 B, sha256
+  `62053a2d…`) built as `native-c666da0-34a7263fe814`; an 18-key config loaded with
+  `first_person_body` off and `G` wrote the 19-key file with `"first_person_body": false`.
+  With `first_person_body: true` the captures show: eye level with no head/helmet
+  clipping, HUD normal and only the vanilla hand and apple; looking down (HUD hidden) at
+  55° only the ground, at 65° the arms and shoulders/chest edge at the bottom, at 72° the
+  torso top and both arms, at 85° the torso top, arms and ground — the legs and feet are
+  hidden by the torso on flat ground, and walking/sprinting (`sprinting: true`) at pitch
+  70 mainly shows the arm swing (the full body is seen in F5); sneaking, low health, item
+  use with the apple (`using {slot:0, ticks:19}`), spyglass and shield (one item each; no
   second world-body item), F5 both views, spectator, the death screen and sleeping in a
   bed (no duplicate body, no panic); the `first_person_body: false` control matched the
   0.3.0 first person. Water: wading in a 1-deep pool (slower walk with high steps, arms
   out), floating at the surface after rising in a 3-deep pool (`on_ground: false`),
   sprint-swimming at the bottom (existing swim pose), and a dry-shore control. Low health:
   low sneak vs normal sneak, and low crawl vs normal crawl in a one-block-high tunnel.
+- **QA, round 9 (independent).** QA built the committed 123,718 B package (`b7150dc`,
+  sha256 `87c27d88…`) from a fresh clone in a fresh 0.2.111 environment and got
+  `native-c666da0-b3236231c210`; all QA real-game results come from that package. QA
+  re-ran the acceptance list (18-key config/`G`, reload and cold restart, first-person eye
+  level and 55/65/72/85°, walk/run/sneak/low health, item single copies, a diamond helmet
+  hidden in first person and normal in F5, F5 both ways, spectator, sleeping, death and
+  respawn, the false control, water and the low-health variants) with no P0–P2. Two P4
+  wording issues were fixed in the documentation commit: the first-person "legs/whole
+  body" description (now: torso top and arms at 72–85°, legs hidden, full body in F5) and
+  the native build id source (the smoke package built `34a7263fe814`, the committed
+  package built `b3236231c210`; a native id is derived from the package, so the release
+  package builds its own id, recorded in the round-9 QA report and release notes). One
+  single unreproduced spyglass observation (O-1) is recorded below.
 - Not run: a two-client LAN session (remote wading/floating and earlier remote items),
   the first-person body with Holdfast or another body mod, spear/brush/bundle captures and
   the `attack: false` A/B, a clean sleeping frame without the chat overlay.
 
 ### Known issues and limits
 
-- The first-person body is opt-in; with the HUD shown the hotbar overlaps the torso when
-  looking down (about 55° and steeper) and the body only enters view at those angles
-  because it is drawn 0.22 blocks behind the camera; the body's arms are the world model's
-  arms and are not aligned with the separate first-person hand. It is not tested with
-  other first-person body mods; Holdfast only draws the hand and is expected to coexist.
+- The first-person body is opt-in; the body only enters view from about 60° down (about
+  55° still shows only the ground) because it is drawn 0.22 blocks behind the camera; at
+  72–85° you see the torso top and both arms over the ground, the legs and feet are hidden
+  by the torso on flat ground, and with the HUD shown the hotbar overlaps the middle of the
+  torso. The body's arms are the world model's arms and are not aligned with the separate
+  first-person hand. It is not tested with other first-person body mods; Holdfast only
+  draws the hand and is expected to coexist.
+- One single, unreproduced spyglass observation (QA O-1): on one first spyglass use with
+  `first_person_body: true`, the player's own arm/torso filled the spyglass view (pitch 0
+  and 45°; the body 0.22 behind the camera caught by the narrow field of view, not a
+  second spyglass, held items stayed hidden). Repeated uses in the same session, removing
+  the helmet, the false control, leaving and re-entering, a cold restart and five or more
+  replays did not reproduce it, and it was not seen in development testing. If it can be
+  reproduced, treat it as a P3 visual issue (hide or move the arms while using, or skip
+  the first-person body while the spyglass is up).
 - Wading is `in_water && on_ground`, so standing on the bottom of deep water gets the
   wading layer; floating needs leaving the bottom without starting the sprint swim pose.
   Other players' on-ground flag can lag by a ping, which can briefly pick the wrong water

@@ -69,14 +69,19 @@ while walking, sneaking, using an item and so on. The head (and the hat with it)
 helmet, head items, ears, head-mounted cosmetics and the cape are hidden so nothing clips
 into the camera; the world body's held items are hidden too, because the usual
 first-person hand pass still draws the hand and the item (a held spyglass or shield
-therefore appears once). The arms, torso and legs stay, so the walk/run arm swing and leg
-steps are visible. The body is drawn 0.22 blocks behind the camera along the way the
-player faces (the camera stays at the eye), so the torso does not fill the view when
-looking down: at eye level the body is out of view, looking down brings the shoulders,
-arms and chest into the lower part of the view (the hotbar overlaps the torso unless the
-HUD is hidden with `F1`), and looking steeply down shows the whole body from above. F5,
-spectator, sleeping and the death screen are left to vanilla and do not ask the hook.
-`first_person_body: false` (the default) is exactly the 0.3.0 first person.
+therefore appears once). The arms, torso and legs stay. The body is drawn 0.22 blocks
+behind the camera along the way the player faces (the camera stays at the eye), so the
+torso does not fill the view when looking down. What that looks like in practice, from
+real-game tests: at eye level the body is out of view; at about 55° down there is still
+only the ground; from about 60° the shoulders, arms and chest enter the lower part of the
+view; at 72–85° looking down you see the top of the torso (chest/shoulders), both arms
+and the ground below. The legs and feet are hidden by the torso when standing on flat
+ground: walking and running at those angles mainly show the arm swing (the legs are only
+partly visible at the lower edge of the view), so use F5 for the full body. With the HUD
+shown the hotbar overlaps the middle of the torso; hiding the HUD (`F1`) gives a clear
+view (and also hides the vanilla hand). F5, spectator, sleeping and the death screen are
+left to vanilla and do not ask the hook. `first_person_body: false` (the default) is
+exactly the 0.3.0 first person.
 
 Every animation group above has its own switch in the configuration file; `head`, `swim`,
 `crawl`, `climb`, `elytra`, `riding`, `hurt`, `low_health`, `item_use`, `attack` and `death`
@@ -390,15 +395,31 @@ category "Silly Moves"). There are no chat or server commands.
   ears, head-mounted cosmetics and the cape are hidden, and the world body's held items
   are hidden because the separate first-person hand pass draws the hand and item. The
   body is drawn 0.22 blocks behind the camera along the facing, so looking straight ahead
-  shows only the vanilla hand, and the body appears in the lower part of the view when
-  looking down (about 55° and steeper); with the HUD shown the hotbar overlaps the torso,
-  and hiding the HUD (`F1`) also hides the vanilla hand and gives a clear view. The body's
-  arms stay because they carry the walk/run swing; they are the world body's arms, so
-  they are not aligned with the separate first-person hand and can be seen next to it
-  when looking down. It is not tested together with another first-person body mod;
-  Holdfast only draws the hand (`render_hand`), so the two are expected to coexist, but
-  their arm overlap was not checked in game. It does not change first-person hand or
-  item motion.
+  shows only the vanilla hand. About 55° down still shows only the ground; from about 60°
+  the shoulders, arms and chest enter the lower part of the view, and at 72–85° you look
+  down on the torso top and both arms over the ground. The legs and feet are hidden by
+  the torso when standing on flat ground (walking and running at those angles mainly show
+  the arm swing, with the legs only partly at the lower edge), so use F5 for the full
+  body. With the HUD shown the hotbar overlaps the middle of the torso, and hiding the HUD
+  (`F1`) also hides the vanilla hand and gives a clear view. The body's arms stay because
+  they carry the walk/run swing; they are the world body's arms, so they are not aligned
+  with the separate first-person hand and can be seen next to it when looking down. A
+  diamond helmet was checked in game (hidden in first person, normal in F5); ears, head
+  items, head-mounted cosmetics and the cape have no equipment in the test environment
+  and rest on the unit tests and code. It is not tested together with another
+  first-person body mod; Holdfast only draws the hand (`render_hand`), so the two are
+  expected to coexist, but their arm overlap was not checked in game. It does not change
+  first-person hand or item motion.
+- **One unreproduced spyglass observation (O-1).** In one QA session, on the first
+  spyglass use with `first_person_body: true`, the player's own body arm/torso filled the
+  spyglass view (at pitch 0 and 45°, parts of it at other angles; the body 0.22 blocks
+  behind the camera caught by the narrow spyglass field of view — not a second spyglass;
+  held items stayed hidden). It did not recur: repeated uses in the same session, after
+  removing the helmet, with `first_person_body: false`, after leaving to the title and
+  re-entering, after a cold restart, or in five or more replays of the same sequence; it
+  was not seen in development testing either. If it can be reproduced, treat it as a P3
+  visual issue (hide or move the arms while using, or skip the first-person body while
+  the spyglass is up) rather than a blocker.
 - **Water: wading and floating are selected from `in_water` and on-ground.** Wading is
   `in_water && on_ground`, so a player standing on the bottom of deep water also gets the
   wading layer; floating is `in_water && !on_ground && !swimming` (rising or treading at
@@ -472,22 +493,31 @@ logs live with the round-9 review evidence in the workspace
   no-op). `uses.json` has 330 entries. The `.hmod` embeds this README, so its final size
   and SHA-256 for the branch head are recorded in the round-9 report rather than here.
 - **Official launcher 0.2.111, Nightly `c666da0`, isolated launcher home and game
-  folder.** The 0.4.0 package was installed as a local `.hmod` and native-built by the
-  launcher (`native-c666da0-34a7263fe814`, prebuilt game / API-only path, no mixin); the
-  launcher listed `sillymoves 0.4.0 (native mod, from GitHub: Awin-G/horizon-silly-moves @
-  WIP-dev)`. A pre-existing 0.3.0-format config (18 keys, no `first_person_body`) loaded
-  with the option off; pressing `G` wrote back the 19-key file with
-  `"first_person_body": false`.
+  folder.** The dev smoke package (120,845 B, sha256 `62053a2d…`; same code, older
+  README text) was installed as a local `.hmod` and native-built by the launcher
+  (`native-c666da0-34a7263fe814`, prebuilt game / API-only path, no mixin; listed as
+  `sillymoves 0.4.0 @ WIP-dev`). QA independently built the committed 123,718 B package
+  (`b7150dc`, sha256 `87c27d88…`) in a fresh 0.2.111 environment and got
+  `native-c666da0-b3236231c210`; all QA real-game results come from that package. A
+  native build id is derived from the package and its source: the release package (which
+  differs from `b7150dc` only in README/CHANGELOG text) will build its own id, recorded
+  in the round-9 QA report and the release notes rather than hard-coded here. A
+  pre-existing 0.3.0-format config (18 keys, no `first_person_body`) loaded with the
+  option off; pressing `G` wrote back the 19-key file with `"first_person_body": false`.
 - **First-person body, real game** (1856×1044; HUD shown unless noted): at eye level
   (pitch 0, HUD on) nothing blocks the view — no head, helmet or head layers, HUD and
   crosshair normal, only the vanilla first-person hand with the golden apple; the world
-  body is out of view. Looking down with the HUD hidden (`F1`): pitch 60 shows the arms
-  and shoulders at the bottom, pitch 72 the chest, arms and legs from above-behind, pitch
-  85 the whole body; with the HUD shown at 72 the hotbar overlaps the torso and the body's
-  arms appear at the lower corners. Walk (0.30 s, z 0.5 → −0.97) and run (`ctrl`+`w`,
-  `sprinting: true`, z 0.5 → −1.41) at pitch 70 show the arm swing and stepping legs
-  (the run with a bigger swing). Sneak (pitch 85, `sneaking: true`) shows the crouched
-  body; low health (3/20) shows the bent body with the hand to the chest. Item use:
+  body is out of view. Looking down with the HUD hidden (`F1`): at 55° there is only the
+  ground; at 65° the arms and shoulders/chest top edge enter at the bottom; at 72° the
+  torso top (chest/shoulders) and both arms fill the lower part of the view; at 85° the
+  torso top, both arms and the ground below. The legs and feet are hidden by the torso
+  when standing on flat ground and are not seen at these angles; with the HUD shown at 72
+  the hotbar crosses the middle of the torso and the body's arms appear at the lower
+  corners. Walk (0.30 s, z 0.5 → −0.97) and run (`ctrl`+`w`, `sprinting: true`, z 0.5 →
+  −1.41) at pitch 70 mainly show the arm swing (the run with a larger swing, one arm
+  raised; the legs only partly at the lower edge of the view); the full body is seen in
+  F5 third person. Sneak (pitch 85, `sneaking: true`) shows the crouched body; low health
+  (3/20) shows the bent body with the hand to the chest. Item use:
   golden apple (`using {slot: 0, ticks: 19}`, then consumed), spyglass
   (`{slot: 6, ticks: 15}`) and shield (`{slot: 2, ticks: 15}`) — at eye level the vanilla
   hand pass draws the item once (spyglass overlay, shield at the right); looking down
@@ -515,6 +545,17 @@ logs live with the round-9 review evidence in the workspace
   low-health crawl (in a one-block-high tunnel, night vision on for visibility) is
   flatter with the left arm tucked under the chest; both differ from their normal
   counterparts at the same camera and are local-only (health is unreadable for others).
+- **QA, round 9 (independent).** QA built the committed 123,718 B package (`b7150dc`)
+  from a fresh clone in a fresh 0.2.111 environment (`native-c666da0-b3236231c210`) and
+  re-ran the whole acceptance list: 18-key config and `G` writing 19 keys, config reload on
+  world entry and a cold restart, first-person eye level and looking down 55/65/72/85°,
+  walk/run/sneak/low health, item use with the apple/shield/spyglass (single copies, no
+  duplicate items), a diamond helmet (hidden in first person, normal in F5), F5 both ways,
+  spectator, sleeping, death and respawn, the `first_person_body: false` control, water
+  (wading/floating/swimming/shore) and the low-health sneak/crawl variants. No P0–P2
+  issues were found. Two P4 wording issues (the legs/feet and "whole body" description
+  above, and the native build id source) were corrected in this documentation commit; one
+  single unreproduced spyglass observation (O-1) is recorded under Limitations.
 - **Not run in 0.4.0.** A two-client LAN session (remote wading/floating and the earlier
   remote items), the first-person body with Holdfast or another first-person body mod,
   spear/brush/bundle captures and the `attack: false` A/B (optional items left for a later

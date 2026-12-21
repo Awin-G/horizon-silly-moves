@@ -11,8 +11,9 @@ extra `.toml` file under the project root.
 | `icons/sillymoves.png` | Copy to `icons/sillymoves.png` in the registry pull request (256×256, original art) |
 | `pr-body.md` | Pull request description; it links the release asset so the `stage` workflow can fetch and stage it |
 
-The release asset is attached to tag `v0.1.0`:
-<https://github.com/Awin-G/horizon-silly-moves/releases/download/v0.1.0/sillymoves-0.1.0.hmod>.
+The release asset is attached to tag `v0.1.1`:
+<https://github.com/Awin-G/horizon-silly-moves/releases/download/v0.1.1/sillymoves-0.1.1.hmod>.
+The `v0.1.0` pre-release asset remains for history; the registry entry lists 0.1.1 only.
 
 The mod is an unofficial clean-room rewrite; it is not a port or translation of the
 All-Rights-Reserved original resource pack. See `../NOTICE` and the README for details.

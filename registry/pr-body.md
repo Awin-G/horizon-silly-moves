@@ -1,6 +1,6 @@
 **Project:** `sillymoves` (new native mod)
 
-**File:** https://github.com/Awin-G/horizon-silly-moves/releases/download/v0.1.0/sillymoves-0.1.0.hmod
+**File:** https://github.com/Awin-G/horizon-silly-moves/releases/download/v0.1.1/sillymoves-0.1.1.hmod
 
 New project entry `mods/sillymoves.toml` and icon `icons/sillymoves.png`.
 
@@ -34,8 +34,13 @@ second box (which is about ports and translations) does not apply.
 
 ### Details
 
-- **Release asset:** `sillymoves-0.1.0.hmod`, 87755 bytes, SHA-256 `7d17066dc99fcc8425ce03b62278588dbb966b63dad4755f207413e8ebf44ac3`, attached
-  to tag `v0.1.0`: https://github.com/Awin-G/horizon-silly-moves/releases/download/v0.1.0/sillymoves-0.1.0.hmod
+- **Release asset:** `sillymoves-0.1.1.hmod`, 89776 bytes, SHA-256 `3060e2e24aeba5750be8c8e7cd936b946a9d5f11154b15d12d10d7a76231cf62`, attached
+  to tag `v0.1.1`: https://github.com/Awin-G/horizon-silly-moves/releases/download/v0.1.1/sillymoves-0.1.1.hmod
+- **0.1.1 supersedes the earlier 0.1.0 pre-release**, which was never published to the
+  registry and is not listed in the entry. It fixes the landing squash staying active
+  while standing on the ground, makes malformed config JSON fall back to defaults,
+  corrects the `LICENSE` copyright holder (an early internal project name was removed),
+  and cleans source comments/config wording. The 0.1.0 tag/release remains for history.
 - **Format:** `native-1/c666da0ce8ba97d5542e9d321d40f9df10455e29/e59da9094f0c2fdda6c627fe9eff22dec6a906f0`,
   portable. No mixins or modules are compiled in; `e59da909` is the list-backed mixins
   pin in `[native]` (the same pin the open `tectonic_reworked` entry uses).
@@ -45,21 +50,24 @@ second box (which is about ports and translations) does not apply.
   and reports it as `portable`, unsigned. Checker output:
 
   ```text
-    sillymoves 0.1.0 (native-mod, format native-1/c666da0ce8ba97d5542e9d321d40f9df10455e29/e59da9094f0c2fdda6c627fe9eff22dec6a906f0, for 26.3)
-    87755 bytes, SHA-256 7d17066dc99fcc8425ce03b62278588dbb966b63dad4755f207413e8ebf44ac3, unsigned
+    sillymoves 0.1.1 (native-mod, format native-1/c666da0ce8ba97d5542e9d321d40f9df10455e29/e59da9094f0c2fdda6c627fe9eff22dec6a906f0, for 26.3)
+    89776 bytes, SHA-256 3060e2e24aeba5750be8c8e7cd936b946a9d5f11154b15d12d10d7a76231cf62, unsigned
     native source: unsandboxed; not executed by the registry check. Compile and test against the exact pinned Horizon and Mixins revisions before review.
   Nightly compatibility: portable. Carries forward automatically across Nightlies while the API items it uses stay unchanged. No daily rebuild needed.
   ```
 
-- **Official launcher:** staged into an isolated official Horizon launcher **0.2.111**
-  home (Nightly `c666da0`), validated and native-built by the launcher from the source
-  package (`native-c666da0-90ca76de0ceb`, `left_out: []`, API-only path), and run in a test
-  world. Idle, walk, run, jump, sneak, hurt and the `G` toggle were captured in the
-  repository's `screenshots/` (`01`–`07`). The capture used the launcher's staged-source
-  path; after the release was published, `mods add-github
-  https://github.com/Awin-G/horizon-silly-moves` on 0.2.111 installed the release asset
-  (SHA-256 matched) and `native-build` produced `native-c666da0-b4a9b3f6c31b`
-  (`left_out: []`, API-only path).
+- **Official launcher 0.2.111 (Nightly `c666da0`):** the 0.1.0 source package was
+  staged into an isolated official Horizon launcher home, validated and native-built by
+  the launcher (`native-c666da0-90ca76de0ceb`, `left_out: []`, API-only path), and run in a
+  test world. Idle, walk, run, jump, sneak, hurt and the `G` toggle were captured in the
+  repository's `screenshots/` (`01`–`07`). The 0.1.0 release was installed with `mods
+  add-github https://github.com/Awin-G/horizon-silly-moves` (SHA-256 matched) and
+  `native-build` produced `native-c666da0-b4a9b3f6c31b` (`left_out: []`, API-only path).
+  The **0.1.1** release asset was installed the same way, with matching SHA-256, and
+  `native-build` produced `native-c666da0-221beafd1d37` (`left_out: []`, API-only path)
+  and ran in a world; the landing-timer fix was also checked in that isolated home
+  (standing with only `airborne` enabled no longer shows the squash, which now starts
+  on landing and decays).
 - **Source:** <https://github.com/Awin-G/horizon-silly-moves> (MIT; `LICENSE`, `NOTICE`).
   No Minecraft/Mojang code, assets or data; no third-party code.
 - **Licence and attribution:** code and animation math by Awin-G, MIT. Inspired by Silly
@@ -71,9 +79,10 @@ second box (which is about ports and translations) does not apply.
   (Horizon `7da7e25c`); the official build's animation code is the same, except that the
   development CEM state bridge (a `[[native.mixin]]`) is removed — see below.
 - **Local checks:** `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test` (1 test: configuration round-trip and defaults for missing fields) and the
-  official build/check, as configured in the repository's `.github/workflows/ci.yml`
-  (the Actions run for the release commit is the record).
+  `cargo test` (2 tests: configuration round-trip/defaults plus rejection of malformed
+  JSON; landing-timer transitions) and the official build/check, as configured in the
+  repository's `.github/workflows/ci.yml` (the Actions run for the release commit is the
+  record).
 - **CI:** the official-style workflow installs `cargo-horizon-mod` from the pinned
   `c666da0` commit, runs fmt/clippy/tests, builds the `.hmod` and checks it with
   `cargo horizon-mod check`.
@@ -91,5 +100,12 @@ second box (which is about ports and translations) does not apply.
   which cannot native-build mods with mixins
   ([horizon-rust/horizon#25626](https://github.com/horizon-rust/horizon/issues/25626)).
   The page states this; `yield_to_cem` is accepted in the config but has no effect here.
+- The config file is read once when the game process starts: edit it and restart the
+  game; leaving a world and rejoining does not reload it. The `G` master switch applies
+  and saves immediately. A malformed file now falls back to defaults; a diagnostic is
+  written to standard error when the launcher makes it available.
 - Not tested with Body Motion or other third-person animation mods; both drive the same
   pose hook, so effects may layer or override each other. No incompatibility is declared.
+- Other-player/LAN evidence was captured on the local development build (Horizon
+  `7da7e25c`); the 0.1.1 release was not re-tested over LAN. `head` motion was checked in
+  code only, not isolated in a capture.

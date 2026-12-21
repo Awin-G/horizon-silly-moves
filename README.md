@@ -271,8 +271,10 @@ decays over about 7 ticks), makes a truncated or otherwise malformed config file
 back to defaults instead of being partly applied, corrects the copyright holder in
 `LICENSE` to Awin-G (removing an early internal project name), tidies source comments
 and fixes the config wording (`restart`, not `rejoin`). The package size and SHA-256
-differ from 0.1.0 because `LICENSE` and the sources are embedded in the `.hmod`; the
-0.1.0 screenshots and verification below still show the same animation set.
+differ from 0.1.0 because `LICENSE` and the sources are embedded in the `.hmod`.
+`screenshots/01`–`12` were captured on the 0.1.0/development builds before this landing
+fix and are kept as state captures; the landing behaviour was re-checked on the 0.1.1
+release asset (standing no longer shows the squash; it starts on landing and decays).
 
 - **Package and checker.** `cargo horizon-mod build` builds
   `target/horizon-mod/sillymoves.hmod`; the official `cargo-horizon-mod` at Horizon
@@ -286,17 +288,21 @@ differ from 0.1.0 because `LICENSE` and the sources are embedded in the `.hmod`;
   prebuilt-API path, so no mixin support is involved), and run in a test world.
   `screenshots/01`–`07` come from that build (idle, walk, run, jump, sneak, hurt, and the
   `G` toggle returning to the vanilla pose). The capture predates the public release
-  repository; installing the published release with `mods add-github` uses the same
-  official launcher path and package.
+  repository; installing the published 0.1.0 release with `mods add-github` uses the
+  same official launcher path and package. The 0.1.1 release asset was installed the
+  same way (SHA-256 matched; `native-build` produced `native-c666da0-221beafd1d37`,
+  `left_out: []`) and run in a world.
 - **Development-build evidence.** Low health, swim, crawl, climb, elytra, riding, the
   toggle/config behaviour and the LAN tests were captured on the local development build
   at Horizon `7da7e25c`; the animation code is the same as in this release (the only
   difference is the removed mixin state bridge). `screenshots/08`–`12` are from that
   evidence set; the CEM bridge results from that build are described above and are not
   claimed for this release.
-- **Local checks.** `cargo test` runs the configuration round-trip/defaults test; CI is
-  set up to run `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test`, the official build and the package check (see
+- **Local checks.** `cargo test` runs two tests: the configuration reader
+  (round-trip/defaults and rejection of malformed JSON) and the landing-timer
+  transitions; CI is set up to run `cargo fmt -- --check`,
+  `cargo clippy --all-targets -- -D warnings`, `cargo test`, the official build and the
+  package check (see
   `.github/workflows/ci.yml`); the Actions result for the release commit is the record of
   the last run. Raw counts and the release package's size/SHA-256 are in the release notes
   (`CHANGELOG.md`).

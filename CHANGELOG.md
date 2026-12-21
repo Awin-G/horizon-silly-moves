@@ -69,8 +69,8 @@ and a light death layer fades the ordinary layers out while `death_time` is posi
   declares the same hooks as 0.2.0, including `hook:get_arm_pose` at contract v2 (hash
   matching the pinned SDK).
 - Official launcher **0.2.111** (Nightly `c666da0`, isolated launcher home and game
-  folder; local `.hmod` install, `native-c666da0-8b86b4fd1831`, prebuilt game / API-only
-  path): a pre-existing 0.2.0 config (17 keys, no `death`) loaded and `G` wrote back the
+  folder; local `.hmod` install; final package `native-c666da0-b19cfed9de8f`, an earlier
+  smoke build `native-c666da0-8b86b4fd1831`; prebuilt game / API-only path): a pre-existing 0.2.0 config (17 keys, no `death`) loaded and `G` wrote back the
   18-key file with `"death": true`; local regression captured idle, eating a golden apple
   (item-use layer and `state.using` again), walk, an 11-block fall with fall damage, low
   health, hurt and sneak. The local synthetic model reported `death_time` as 0 while the

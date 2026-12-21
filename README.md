@@ -10,7 +10,7 @@ attack-swing follow-through — for your own character and for the other players
 | | |
 |---|---|
 | Mod id | `sillymoves` |
-| Version | `0.3.0` |
+| Version | `0.4.0` |
 | Horizon | 26.3, native API 0.2; pinned to `c666da0ce8ba97d5542e9d321d40f9df10455e29` (Mixins pin `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`) |
 | Side | client only |
 | Licence | MIT (original code and animation math) |
@@ -36,7 +36,9 @@ All-Rights-Reserved Java resource pack; nothing from it is copied or shipped her
 The mod adjusts the vanilla player pose through Horizon's `living_model_posed` hook and
 observes item-use and swing state through `get_arm_pose` (it never replaces the arm pose).
 It is purely visual: it does not add items or blocks, does not change movement, hitboxes,
-reach, attack speed or any gameplay value, and sends nothing to servers.
+reach, attack speed or any gameplay value, and sends nothing to servers. 0.4.0 adds an
+opt-in **first-person body** (`first_person_body`, off by default), **wading and floating**
+layers for standing in water, and **low-health sneak and crawl** variants.
 
 | State | Local player | Other players | What you see on top of the vanilla pose |
 |---|---|---|---|
@@ -45,10 +47,12 @@ reach, attack speed or any gameplay value, and sends nothing to servers.
 | Run | yes | yes | Bigger swing, arms angled like bent elbows (via arm length scale), deeper lean, stronger bounce and side-to-side sway, legs slightly apart. |
 | Jump / fall / landing | yes | yes (synced ground flag fused with velocity since 0.3.0) | Rising: arms up and forward, knees tucked, torso tilted back. Falling: arms spread wide and flapping, legs apart, slight body roll. Landing: a short (~7 tick) squash of torso, head and arms with a forward lean. For other players the client's synced `MobRender.on_ground` flag decides air/ground (it covers the jump apex, where velocity alone looks grounded), fused with vertical velocity; a landing squash only starts when a continuously observed player goes from air to ground, so a player who reappears after being out of view gets none. |
 | Sneak | yes | yes | Hunched back, arms held out and forward, lower slow sway, small steps while sneaking. |
-| Low health | yes | no (client cannot read other players' health) | Blends in below 35% health and is at full strength at 15%: slouch, head down, right hand across the chest, left arm hanging, trembling and heavy breathing; idle/walk/run deltas are reduced so the pose reads clearly. |
+| Low health | yes | no (client cannot read other players' health) | Blends in below 35% health and is at full strength at 15%: slouch, head down, right hand across the chest, left arm hanging, trembling and heavy breathing; idle/walk/run deltas are reduced so the pose reads clearly. When sneaking, a low-health variant sits lower and curls further in with the right hand pressed to the chest and the left arm bracing; when crawling, it slows down, drops closer to the ground and drags the left arm under the chest. Local player only. |
 | Hurt | yes | yes | Short recoil over the hurt timer (up to 4 ticks): torso and head back, arms up, a step apart; the arms stay out of the way while an item is in use. |
 | Swim | yes | yes, when the swimming pose is active | Alternating arm strokes and flutter kicks, body roll and pitch, head up; arms stay put while an item is in use. |
 | Crawl | yes | yes, when the swimming pose is active out of water | Wriggling crawl, arms reaching hand over hand, legs alternating, head up. |
+| Wading | yes | yes (synced in-water flag + fused ground state; not LAN-tested) | In water with the feet on the ground: heavier, slower high steps, the body sunk a little and leaning forward, the arms held out for balance, a slow water bob and sway. The wade layer supplies its own steps, so the ordinary walk/run swing is reduced. |
+| Floating | yes | yes (synced in-water flag + fused ground state; not LAN-tested) | In water off the ground, not in the swim pose: slow sculling arms, treading legs, a gentle bob and sway, the body tipped a little back with the head up. Walking layers are off. |
 | Climb | yes | no (the climbing flag is local only) | On ladders, vines and scaffolding: body close to the wall, arms reaching high one after the other, knees bent alternately, gentle rise and fall. |
 | Elytra | yes | yes, when the gliding pose is active | Arms swept back and out like wings, legs together and back, slight body pitch, slow banking. |
 | Riding | yes | yes | Adds a light seat sway and, when the vanilla pose has not already lifted the legs (other players), raises the legs forward. On a horse the local base pose usually already puts the legs forward, so only the sway is added. |
@@ -57,10 +61,30 @@ reach, attack speed or any gameplay value, and sends nothing to servers.
 | Death | when `death_time` > 0 is reported | when `death_time` > 0 is reported (other players' synced `MobRender.death_time`; the local synthetic model reported 0 in this version) | While a death runs (`death_time` ticks since death, 0 while alive), the ordinary layers fade out over the first three ticks and a light settle pose comes in over the next few: the head lolls to the main-arm side, the torso curls and twists, one knee draws up, the arms loosen. It sits on top of vanilla's own 20-tick tip-over and red dying overlay; `death: false` leaves the ordinary layers running instead. |
 | Head | yes | yes | Idle look-around and small head tilts; weaker while moving, and further reduced while sneaking, low on health, climbing or riding. |
 
-Every group above has its own switch in the configuration file; `head`, `swim`, `crawl`,
-`climb`, `elytra`, `riding`, `hurt`, `low_health`, `item_use`, `attack` and `death` are all
-on by default. `strength` scales every added motion from 0 (plain vanilla) through 1
-(default) to 2 (double). `enabled` is the master switch, also bound to the `G` key.
+**First-person body (`first_person_body`, off by default).** Vanilla's first person does not
+draw the local player's body. With this option on, the mod opts into Horizon's
+`render_first_person_body` hook (a plain listen hook, no mixin): the ordinary animated
+third-person body is drawn in first person too, so every layer above is visible there
+while walking, sneaking, using an item and so on. The head (and the hat with it),
+helmet, head items, ears, head-mounted cosmetics and the cape are hidden so nothing clips
+into the camera; the world body's held items are hidden too, because the usual
+first-person hand pass still draws the hand and the item (a held spyglass or shield
+therefore appears once). The arms, torso and legs stay, so the walk/run arm swing and leg
+steps are visible. The body is drawn 0.22 blocks behind the camera along the way the
+player faces (the camera stays at the eye), so the torso does not fill the view when
+looking down: at eye level the body is out of view, looking down brings the shoulders,
+arms and chest into the lower part of the view (the hotbar overlaps the torso unless the
+HUD is hidden with `F1`), and looking steeply down shows the whole body from above. F5,
+spectator, sleeping and the death screen are left to vanilla and do not ask the hook.
+`first_person_body: false` (the default) is exactly the 0.3.0 first person.
+
+Every animation group above has its own switch in the configuration file; `head`, `swim`,
+`crawl`, `climb`, `elytra`, `riding`, `hurt`, `low_health`, `item_use`, `attack` and `death`
+are all on by default. The wading and floating layers belong to `swim`, and the
+low-health sneak/crawl variants to `low_health` with `sneak`/`crawl`. `first_person_body`
+is the only switch that is **off** by default. `strength` scales every added motion from 0
+(plain vanilla) through 1 (default) to 2 (double). `enabled` is the master switch, also
+bound to the `G` key; with `enabled: false` the first-person body is not shown either.
 
 ### Other players and LAN
 
@@ -74,12 +98,17 @@ API exposes it unevenly:
 | Item use and swing (`using_item`, `use_hand`, `ticks_using_item`, `use_animation`, `is_swinging`) | yes (synced, or inferred by the client from the held stack and use flags) | `get_arm_pose` (`HumanoidRenderState`), asked only for a non-empty hand | used since 0.2.0 for the item-use layer and the swing follow-through |
 | On-ground flag | yes (`MobRender.on_ground`, from the server's move packets; can be a packet behind a jump) | `render_player_pre` / `render_living_pre` event | used since 0.3.0: fused with vertical velocity for jump/fall/landing (`!on_ground` stays airborne at the apex; `on_ground` + falling velocity is the landing; `on_ground` + rising velocity still counts as rising) |
 | Death timer | yes (`MobRender.death_time`, from the synced death state; ticks since death) | `render_player_pre` and the pose event's `living.death_time` | used since 0.3.0 for the death settle layer and to fade the ordinary layers out |
+| In-water flag | yes (`LivingRenderState.is_in_water`) | `living_model_posed` | used: the swim/crawl pose branch, and since 0.4.0 wading (`on_ground`) / floating (`!on_ground`) together with the fused ground state |
 | Sprinting | yes (shared entity flags) | no read for another player | inferred from limb speed (walk animation speed above 0.93) |
 | Health | yes (the health bar / death animation use it) | no read for another player (living health is local only) | not available: low health stays local-only |
 | Climbing | no (the client does not simulate it for other players) | none | local-only |
 
-So the table above marks low health and climbing as local-only, while a sprint is
-recognised from the limb speed itself. Item use and swing for others come from
+So the table above marks low health (including its sneak/crawl variants) and climbing as
+local-only, while a sprint is recognised from the limb speed itself. Wading and floating
+are selected from another player's synced in-water flag and their fused ground state;
+just like their jump/fall/landing, they were not exercised in a two-client LAN session.
+The first-person body is local-only by nature: `render_first_person_body` is asked only
+for this window's own player in plain first person. Item use and swing for others come from
 `get_arm_pose` (0.2.0); the per-frame observation table is cleared at the start of every
 frame, and a frame without an observation means the player is not using an item, so a
 stopped use leaves no stale pose. Since 0.3.0 the other player's ground state is driven
@@ -197,9 +226,10 @@ you enter a world**: edit it, leave to the title screen and enter a world again 
 restart the game) and the new values apply. It is not read while you stay in the world,
 and the mod does not watch the file. Missing files, missing keys, unreadable text and
 malformed JSON fall back to defaults; the mod writes a diagnostic to standard error when
-one is available. A file written by an older version (without `item_use`, `attack`
-or `death`) loads with those on. Pressing `G` toggles `enabled` and writes the file
-immediately.
+one is available. A file written by an older version (without `item_use`, `attack`,
+`death` or `first_person_body`) loads with those on, except `first_person_body`, which
+defaults to `false`. Pressing `G` toggles `enabled` and writes the file immediately
+(now all 19 keys).
 
 ```json
 {
@@ -220,7 +250,8 @@ immediately.
   "elytra": true,
   "riding": true,
   "strength": 1.00,
-  "yield_to_cem": true
+  "yield_to_cem": true,
+  "first_person_body": false
 }
 ```
 
@@ -231,19 +262,20 @@ immediately.
 | `locomotion` | `true` | Walk and run arm swing, stride, bounce, lean and torso twist. |
 | `airborne` | `true` | Jump, fall and landing poses. |
 | `sneak` | `true` | Crouched idle and sneak-walk. |
-| `low_health` | `true` | Low-health slouch, hand on chest and trembling (local player). |
+| `low_health` | `true` | Low-health slouch, hand on chest and trembling, plus the low-health sneak and crawl variants (local player). |
 | `head` | `true` | Idle look-around and head tilts. |
 | `hurt` | `true` | Hurt recoil (local and other players, from the hurt timer). |
 | `item_use` | `true` | Original head/torso/leg pose layer while an item is in use, chosen by the vanilla use animation (eat, drink, block, bow/crossbow/trident/spear, spyglass, goat horn, brush, generic); local and other players (other players: code path, see below). |
 | `attack` | `true` | Light torso/head follow-through while an attack or use swing is running (`is_swinging`); the arm swing stays vanilla. |
 | `death` | `true` | While `death_time` is positive, fade the ordinary layers out over a few ticks and add the light death settle pose on top of vanilla's tip-over. Off leaves the ordinary layers running. |
-| `swim` | `true` | Swimming strokes and flutter kicks in water. |
-| `crawl` | `true` | Crawling in the swimming pose out of water. |
+| `swim` | `true` | Swimming strokes and flutter kicks in water; also the wading (in water, on the ground) and floating (in water, off the ground, not swimming) layers. |
+| `crawl` | `true` | Crawling in the swimming pose out of water (with a slower, lower, arm-dragging low-health variant). |
 | `climb` | `true` | Climbing ladders, vines and scaffolding (local player). |
 | `elytra` | `true` | Elytra gliding pose. |
 | `riding` | `true` | Passenger posture and seat sway. |
 | `strength` | `1.00` | Multiplier for every added motion; clamped to 0–2 (0 = vanilla pose, 2 = double amplitude). |
 | `yield_to_cem` | `true` | Accepted for compatibility; **no effect in this API-only build** (see above). |
+| `first_person_body` | `false` | Draw the local player's animated body in plain first person. Off by default; when off, first person is exactly as before. See "First-person body" above. |
 
 Controls: `G` toggles the master switch (key label "Silly Moves: toggle animations",
 category "Silly Moves"). There are no chat or server commands.
@@ -260,20 +292,27 @@ category "Silly Moves"). There are no chat or server commands.
   this mod edits the poses of the vanilla player model bones (`root`, `head`, `body`,
   arms, legs) from hand-written weights, with no `.jem` files and no resource pack of its
   own.
-- **Different scope.** This mod covers idle, walk/run, jump/fall/land, sneak, low health,
-  hurt, swim, crawl, climb, elytra, riding, head motion, an original item-use layer
-  (eating, drinking, blocking with a shield, aiming a bow/crossbow/trident/spear, spyglass,
-  goat horn, brush and a generic fallback) and a light swing follow-through. The upstream
-  Silly Moves 0.5.1 release packs more than that: water walking and floating, surface and
-  submerged swimming variants, fishing rod, throwables, food/potion use, bow, shield,
-  tools/sword swings with three sword-swing variants, empty-hand punches, spyglass and
-  brush item actions, and a full item-action set. Its 0.5.1 files contain no crossbow,
-  trident, mace or spear item actions, and random/biome idles, dive and hop-running are
-  listed by its author as work in progress or planned, not shipped. This mod does **not**
-  attempt the full upstream repertoire: no water walking or floating, no random or
-  biome-specific idles, no dive, no hop-running, no fishing-rod or throwable actions, no
-  sword-swing categories, no empty-hand punch, no facial expressions (`head2`), and no
-  elytra flight path animations.
+- **Different scope.** This mod covers idle, walk/run, jump/fall/land, sneak, low health
+  (with sneak and crawl variants), hurt, swim, crawl, climb, elytra, riding, wading and
+  floating in water, head motion, an original item-use layer (eating, drinking, blocking
+  with a shield, aiming a bow/crossbow/trident/spear, spyglass, goat horn, brush and a
+  generic fallback), a light swing follow-through, and an opt-in first-person body. The
+  upstream Silly Moves 0.5.1 release packs more than that: water walking and floating,
+  surface and submerged swimming variants, throwables, food plus honey-bottle and
+  milk-bucket drinking, bow, shield, tools/sword swings with three sword-swing variants,
+  empty-hand punches, spyglass and brush item actions, and a broader item-action set. Its
+  0.5.1 files contain no crossbow, trident, mace or spear item actions; its fishing-rod
+  checks (`isHoldingFishingRod*`) are defined but never referenced, so 0.5.1 has **no
+  fishing-rod action**, and its drinks are honey bottle and milk bucket only (there is no
+  `minecraft:potion` check). Random/biome idles, dive and hop-running are listed by its
+  author as work in progress or planned, not shipped. 0.5.1 is the final upstream version
+  and the project is set to be archived. This mod does **not** attempt the full upstream
+  repertoire: no water walking, no separate surface/submerged swim variants, no random or
+  biome-specific idles, no dive, no hop-running, no throwable actions, no sword-swing
+  categories, no empty-hand punch, no facial expressions (`head2`), and no elytra flight
+  path animations. Its wading and floating layers are original motion for the same
+  situations (`in_water && on_ground`, `in_water && !on_ground && !swimming`), not copies
+  of the upstream expressions.
 - **Name and credit.** The name is kept as a tribute to the mod that inspired it. This
   project is not affiliated with, sponsored or endorsed by Craftandoof or the Silly Moves
   authors. The original is credited and linked on this page and in the registry entry.
@@ -312,9 +351,10 @@ category "Silly Moves"). There are no chat or server commands.
   the climbing flag is not simulated client-side for others. A sprint is inferred from
   the limb speed (walk animation speed above 0.93). Other players get idle,
   walk/run, jump/fall/landing, sneak, hurt, riding, swim/crawl/elytra when their synced
-  pose says so, the death settle while `death_time` is positive, and (since 0.2.0) the
-  item-use and swing layers from `get_arm_pose`; they do not get low-health or climbing
-  poses.
+  pose says so, the death settle while `death_time` is positive, (since 0.2.0) the
+  item-use and swing layers from `get_arm_pose`, and (since 0.4.0) wading and floating
+  from their synced water flag and fused ground state; they do not get low-health (or its
+  sneak/crawl variants) or climbing poses.
 - **Other players' ground flag can lag.** `MobRender.on_ground` comes from the server's
   move packets, so it can trail a jump or landing by about a ping; the ground decision
   fuses it with vertical velocity (`on_ground: false` stays airborne even at the jump
@@ -334,7 +374,9 @@ category "Silly Moves"). There are no chat or server commands.
   squash after an out-of-view gap, remote item use (eat, shield), remote swing, the
   death settle over a 20-tick death, respawn and regressions. Not exercised over LAN:
   remote bow/spyglass/goat horn/spear, remote swim/crawl/elytra/riding, the 600-frame
-  TTL, and low-health/climbing (still not readable for other players).
+  TTL, and low-health/climbing (still not readable for other players). 0.4.0 did not
+  re-run a LAN session: remote wading/floating and the item-use/attack layers on another
+  player rest on unit tests and the 0.3.0 LAN run; the first-person body is local-only.
 - **Cape, ears and elytra do not follow body bob.** They are separate layers and are not
   part of the `player#main`/`player_slim#main` pose. With a cape the motion amplitude is
   small; vanilla capes are not shown by default.
@@ -342,11 +384,35 @@ category "Silly Moves"). There are no chat or server commands.
   are no elbow or knee joints. Bent arms during a run are approximated by shortening the
   arms, the low-health hand-on-chest is a whole-arm rotation, and the landing squash moves
   the upper body down instead of bending the knees. Extreme angles could clip slightly.
-- **First person is not touched.** Hand and held-item motion in first person is left to
-  vanilla or to a dedicated first-person mod (such as Holdfast). Vanilla's first person
-  does not draw the local body, so the local poses are seen in third person, in the
-  inventory preview and on other players; a mod that opts into `render_first_person_body`
-  (or a sleeping/free-camera view) still gets the posed body from this mod.
+- **The first-person body is opt-in and has rough edges.** `first_person_body` is off by
+  default and only affects plain first person of this window's player; third person, F5,
+  spectator, sleeping and the death screen are unchanged. The head, helmet, head items,
+  ears, head-mounted cosmetics and the cape are hidden, and the world body's held items
+  are hidden because the separate first-person hand pass draws the hand and item. The
+  body is drawn 0.22 blocks behind the camera along the facing, so looking straight ahead
+  shows only the vanilla hand, and the body appears in the lower part of the view when
+  looking down (about 55° and steeper); with the HUD shown the hotbar overlaps the torso,
+  and hiding the HUD (`F1`) also hides the vanilla hand and gives a clear view. The body's
+  arms stay because they carry the walk/run swing; they are the world body's arms, so
+  they are not aligned with the separate first-person hand and can be seen next to it
+  when looking down. It is not tested together with another first-person body mod;
+  Holdfast only draws the hand (`render_hand`), so the two are expected to coexist, but
+  their arm overlap was not checked in game. It does not change first-person hand or
+  item motion.
+- **Water: wading and floating are selected from `in_water` and on-ground.** Wading is
+  `in_water && on_ground`, so a player standing on the bottom of deep water also gets the
+  wading layer; floating is `in_water && !on_ground && !swimming` (rising or treading at
+  the surface without sprinting, or falling into water before touching the bottom). The
+  swim pose (sprinting in water, eyes submerged) keeps its own branch and stroke layer.
+  Wading and floating run in the standing/crouching branch, are damped by riding and
+  climbing, and skip the arms while an item is in use (the item-use layer still adds
+  head and torso motion). For other players the in-water flag is synced but their
+  on-ground state is the fused approximation described above, so a lagging ground flag
+  can briefly pick the wrong one of the two. There are no separate surface/submerged
+  swim variants and no water walking.
+- **Low-health sneak and crawl variants are local-only.** They need the local health
+  fraction (blend-in below 35 %, full at 15 %) and sit on top of the ordinary sneak or
+  crawl and low-health layers.
 - **No CEM state bridge in this release.** The original Silly Moves pack loads in
   Horizon's CEM runtime but its state machine stays at its defaults; `yield_to_cem` has no
   effect. See the section above.
@@ -359,95 +425,117 @@ category "Silly Moves"). There are no chat or server commands.
   own 20-tick tip-over and red overlay remain the main death visual; the settle layer
   was observed on a dying other player in the 0.3.0 LAN test (without a vanilla-only
   A/B control). Sleeping and riptide-spin poses are still left to vanilla.
-- **Untested areas.** Sleeping and riptide-spin poses are intentionally left to vanilla
-  and were not captured; dedicated servers, non-player models (the pose layers only act
-  on `player#main` / `player_slim#main`; `get_arm_pose` also fires for humanoid mobs and
-  is ignored for them), item use on another player beyond eating and blocking with a
-  shield, spear, the attack layer with `attack: false`, and other animation mods were not
-  tested; on-ground-driven landing and the death settle were observed over LAN in 0.3.0
-  (see the LAN section). Screenshots come from isolated test worlds on the local
-  development build and the official 0.2.111 build.
+- **Untested areas.** Riptide-spin poses are intentionally left to vanilla and were not
+  captured; sleeping, spectator, F5 and the death screen were checked only to the extent
+  that the hook is not asked there (the sleeping capture carries the chat overlay; the
+  bed block needed the coloured id `minecraft:red_bed`). Dedicated servers, non-player
+  models (the pose layers only act on `player#main` / `player_slim#main`; `get_arm_pose`
+  also fires for humanoid mobs and is ignored for them), item use on another player
+  beyond eating and blocking with a shield, spear, brush and bundle captures, the attack
+  layer with `attack: false`, the first-person body with Holdfast or another body mod,
+  and other animation mods were not tested; on-ground-driven landing and the death settle
+  were observed over LAN in 0.3.0 (see the LAN section). Screenshots come from isolated
+  test worlds on the local development build and the official 0.2.111 build.
 
-## Verification (0.3.0)
+## Verification (0.4.0)
 
-**Version note.** 0.3.0 reads another player's synced ground flag
-(`MobRender.on_ground`) and death timer (`MobRender.death_time` / the pose event's
-`living.death_time`), fuses the ground flag with vertical velocity for jump, fall and
-landing, expires snapshots of players who were out of view so a stale landing latch can
-no longer add a spurious landing squash on reappearance, adds a light death settle layer
-with a `death` switch (default on), and removes the unused remote sprint inference
-(remote sprint stays read from the limb speed in `anim.rs`). 0.2.0 is the released
-`v0.2.0` (`087f3ff`); 0.1.1 was the registry-submitted build. The `screenshots/01`–`12`
-files were not retaken for 0.3.0; the 0.3.0 captures and logs live with the round-7
-review evidence in the workspace (`docs/review-all/round7/silly-dev/`), not here.
+**Version note.** 0.4.0 adds the opt-in first-person body (`first_person_body`,
+`render_first_person_body`: head and head layers hidden, world held items hidden, the body
+drawn behind the camera), the wading and floating layers for standing in water, low-health
+sneak and crawl variants, and documentation corrections for the upstream 0.5.1 scope.
+0.3.0 is the released `v0.3.0`; 0.2.0 was `v0.2.0` (`087f3ff`); 0.1.1 was the
+registry-submitted build. `screenshots/01`–`12` were not retaken; the 0.4.0 captures and
+logs live with the round-9 review evidence in the workspace
+(`docs/review-all/round9/silly-dev/`), not here.
 
 - **Local checks.** `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test` (**21 tests**), `cargo horizon-mod build` and
-  `cargo horizon-mod check target/horizon-mod/sillymoves.hmod` pass. The tests cover:
-  the config reader (round trip, missing keys, malformed JSON, `item_use`/`attack`/`death`
-  keys, older files without them), the landing timer, leaving a world, the local/remote
-  use-selection merge, the use-animation families and arm handedness, use/swing weights
-  and pose shapes, the arm-holding-item untouched, upper/lower scaling, the swing pose,
-  and new in 0.3.0: the remote airborne fusion truth table, a remote jump landing once
-  and the squash decaying, no landing across an out-of-view gap, continuity being only
-  the immediately preceding frame, unseen remote snapshots expiring at the TTL while the
-  local one stays, the death weight fade/settle ramp, and the death pose (deterministic,
-  handedness-mirrored, zero at weight zero).
-- **Package.** Version `0.3.0`; the package declares the same hooks as 0.2.0, including
-  `hook:get_arm_pose` at contract v2 (hash `eb2c1a6abd4f84b72fca4b77f8191bea`, matching
-  the pinned SDK surface). It lists `hook:use_animation` in `uses.json` as in 0.2.0 (the
-  mod does not implement `use_animation`; the default is a no-op). The `.hmod` embeds
-  this README, so its final size and SHA-256 for the branch head are recorded in the
-  round-7 report rather than here.
+  `cargo test` (**27 tests**), `cargo horizon-mod build` and
+  `cargo horizon-mod check target/horizon-mod/sillymoves.hmod` pass. The tests cover the
+  config reader (round trip, missing keys, malformed JSON, `item_use`/`attack`/`death`/
+  `first_person_body`, older files without them), the landing timer, leaving a world, the
+  local/remote use-selection merge, use-animation families and arm handedness, use/swing
+  weights and pose shapes, the arm-holding-item untouched, upper/lower scaling, the swing
+  pose, the 0.3.0 remote ground fusion, landing and snapshot tests and death tests, and
+  new in 0.4.0: the first-person body options (off by default; enabled shows the body and
+  hides the head, head layers, held items and cape; a disabled master switch or option
+  leaves a fresh body untouched; the offset is 0.22 back along the facing at yaw 0, 90,
+  180 and -90), the water weights (wading vs floating, off outside water or with `swim`
+  off, damped by riding/climbing), the wading and floating poses (deterministic, step
+  bob, balancing arms, sculling arms, treading legs, visible bob), the low-health sneak
+  and crawl poses (extra curl, drop, chest guard, drag, tremor; deterministic), and that
+  the extra poses leave the arms alone while an item is in use and are a no-op at zero.
+- **Package.** Version `0.4.0`. The package declares the same hooks as 0.3.0 plus
+  `hook:render_first_person_body` (with `.body`, `.player`, `.riding`) and
+  `render_player_pre`'s `hidden` field; `hook:get_arm_pose` is still contract v2 (hash
+  `eb2c1a6abd4f84b72fca4b77f8191bea`, matching the pinned SDK surface) and
+  `hook:use_animation` is still listed (the mod does not implement it; the default is a
+  no-op). `uses.json` has 330 entries. The `.hmod` embeds this README, so its final size
+  and SHA-256 for the branch head are recorded in the round-9 report rather than here.
 - **Official launcher 0.2.111, Nightly `c666da0`, isolated launcher home and game
-  folder.** The 0.3.0 package was installed as a local `.hmod` and native-built by the
-  launcher (`native-c666da0-b19cfed9de8f`, QA-verified on the 112,936 B package at
-  `7932e07`; the later release differs only in README/CHANGELOG, and an earlier 112,006 B
-  smoke package built as `native-c666da0-8b86b4fd1831`; prebuilt game / API-only path, no
-  mixin); the launcher
-  listed `sillymoves 0.3.0 (native mod, from GitHub: Awin-G/horizon-silly-moves @
-  WIP-dev)` for the local install. A pre-existing 0.2.0-format config (17 keys, no `death`) loaded and pressing
-  `G` wrote back the 18-key file with `"death": true`, so old files keep working.
-- **Real-game regression (local player, fixed side/front cameras, HUD hidden).** Captured:
-  idle, eating a golden apple (`state.using = {slot: 0, ticks: 28}` earlier, `food`
-  decreasing, particles; the item-use layer and head-down/torso lean still read as in
-  0.2.0), walk (stepping, arm swing, bounce), an 11-block fall (`on_ground: false`,
-  `vy = -0.447`; arms spread and flapping, legs apart; landed with 8 fall damage to 4/20),
-  low health (4/20 then 3/20: bent over, right hand across the chest), hurt
-  (`damage @s 1`, `hurt_time` 8 right after; red flash and recoil), sneak (hunched, arms
-  forward), and the landing sequence (the capture was taken just after touchdown, so the
-  ~7-tick squash is already mostly decayed; the landing timer itself is covered by the
-  existing unit test and unchanged this release).
-- **Two-client LAN (0.3.0, same code as this release).** Raw offline host/guest clients
-  on official 0.2.111 (`native-c666da0-b19cfed9de8f`); the host observed the guest's
-  remote `on_ground` jump (arms spread at the apex), the landing squash and its decay
-  (back view head top +12–16 px, side +7–9 px), one landing from a 5-block fall, no
-  squash after the guest jumped and landed out of view and the host turned back (12
-  frames at standing baseline), remote item use for eating a golden apple and blocking
-  with a shield, remote sword swing (vanilla arm swing plus the light torso layer), the
-  death settle during a 20-tick death, respawn, and idle/walk/run/sneak/hurt regressions;
-  no panic, clean exit. Not covered over LAN: remote bow/spyglass/goat horn/spear,
-  remote swim/crawl/elytra/riding, the 600-frame TTL, a vanilla-only control for the
-  death settle, and low-health (unreadable for others). Local death: the local synthetic
-  model reported `death_time` as 0 while the death screen was up, so the death layer
-  could not be captured on the local body; it targets players whose render state carries
-  a positive `death_time` (other players). Spear and `attack: false` remain uncaptured
-  locally.
-- **0.2.0 (released `v0.2.0`, commit `087f3ff`).** Added configuration reload on world
-  entry (verified in game: in-world edit not live, title round trip reloads, title edit
-  loads, `item_use: false` and back) and the `get_arm_pose` observation (contract v2,
-  never replaces the arm pose) feeding the item-use layer and the swing follow-through
-  for local and other players; 14 tests; official launcher 0.2.111 isolated run
-  (`native-c666da0-495ef3107eda`, package 106,898 B) captured item use for golden apple,
-  water bottle, shield, bow, crossbow, trident, spyglass, goat horn and bundle, with
-  regression checks. Verified on the package built from the release commit. 0.2.0 was
-  not LAN-tested; remote item use/swing remained code- and unit-tested only.
-- **0.1.1 (registry-submitted build).** Fixed the landing squash while standing,
-  rejected truncated/malformed config files as a whole, corrected the `LICENSE` holder
-  and the config wording; installed from its release asset in the official launcher
-  (`native-c666da0-221beafd1d37`) and re-checked in game; `screenshots/01`–`07` were
-  taken on the official 0.2.111 build (0.1.0 sources), `08`–`12` on the local
-  development build at Horizon `7da7e25c` (0.1.0-era).
+  folder.** The 0.4.0 package was installed as a local `.hmod` and native-built by the
+  launcher (`native-c666da0-34a7263fe814`, prebuilt game / API-only path, no mixin); the
+  launcher listed `sillymoves 0.4.0 (native mod, from GitHub: Awin-G/horizon-silly-moves @
+  WIP-dev)`. A pre-existing 0.3.0-format config (18 keys, no `first_person_body`) loaded
+  with the option off; pressing `G` wrote back the 19-key file with
+  `"first_person_body": false`.
+- **First-person body, real game** (1856×1044; HUD shown unless noted): at eye level
+  (pitch 0, HUD on) nothing blocks the view — no head, helmet or head layers, HUD and
+  crosshair normal, only the vanilla first-person hand with the golden apple; the world
+  body is out of view. Looking down with the HUD hidden (`F1`): pitch 60 shows the arms
+  and shoulders at the bottom, pitch 72 the chest, arms and legs from above-behind, pitch
+  85 the whole body; with the HUD shown at 72 the hotbar overlaps the torso and the body's
+  arms appear at the lower corners. Walk (0.30 s, z 0.5 → −0.97) and run (`ctrl`+`w`,
+  `sprinting: true`, z 0.5 → −1.41) at pitch 70 show the arm swing and stepping legs
+  (the run with a bigger swing). Sneak (pitch 85, `sneaking: true`) shows the crouched
+  body; low health (3/20) shows the bent body with the hand to the chest. Item use:
+  golden apple (`using {slot: 0, ticks: 19}`, then consumed), spyglass
+  (`{slot: 6, ticks: 15}`) and shield (`{slot: 2, ticks: 15}`) — at eye level the vanilla
+  hand pass draws the item once (spyglass overlay, shield at the right); looking down
+  while eating or blocking shows the body's arm and torso with no second apple or shield
+  (`HeldItems` hidden). F5 both third-person views shows the full body as before and
+  returning to first person shows the body again; spectator mode draws no body; the death
+  screen (`damage @s 100`, `screen: dead`, health 0) is vanilla and does not panic;
+  sleeping in a bed at midnight (`sleeping: [67, 120, 0]`) draws no body (the captured
+  frame has the chat overlay; waking and playing on was fine). The `first_person_body:
+  false` control (from the 18-key file) shows only the vanilla hand at eye level and the
+  bare ground when looking down — the 0.3.0 first person.
+- **Water** (third-person side camera; a 1-deep shallow pool and a 3-deep pool on the
+  stone platform). Wading (`on_ground: true` in shallow water): standing with the arms
+  held out and the body leaning, and walking slowed (x 64.5 → 63.69 in 0.38 s) with high
+  steps. Floating (after rising with `space`: y 121.45, `on_ground: false`, air 286):
+  upright at the surface with sculling arms and treading legs. Swimming (sprint started
+  on the bottom with the eyes underwater: `sprinting: true`, `on_ground: false`, x 64.5 →
+  65.18, air 284): the horizontal swim pose with its stroke layer (the existing branch).
+  Shore (dry stone next to the pool): ordinary idle, no water layer. Note that a player
+  standing on the bottom of deep water reports `on_ground: true` and gets the wading
+  layer; floating needs leaving the bottom (rising/treading without sprinting), and the
+  swim pose needs the sprint flag with the eyes underwater.
+- **Low-health variants** (third-person side camera, health ≈3.2–3.8/20): low-health sneak
+  sits visibly lower and more curled than normal sneak with the right hand at the chest;
+  low-health crawl (in a one-block-high tunnel, night vision on for visibility) is
+  flatter with the left arm tucked under the chest; both differ from their normal
+  counterparts at the same camera and are local-only (health is unreadable for others).
+- **Not run in 0.4.0.** A two-client LAN session (remote wading/floating and the earlier
+  remote items), the first-person body with Holdfast or another first-person body mod,
+  spear/brush/bundle captures and the `attack: false` A/B (optional items left for a later
+  round), and a clean sleeping frame without the chat overlay. Local death still keeps
+  vanilla (the local synthetic model reports `death_time` 0 and the engine skips the body
+  and pose paths while dead).
+- **0.3.0 (released `v0.3.0`).** Remote `MobRender.on_ground` fused with velocity, landing
+  only across continuous observations, snapshot expiry, the death settle layer and the
+  `death` key; 21 tests; verified in a two-client LAN session (remote jump/landing, a
+  5-block fall, no squash after an out-of-view gap, remote eat/shield/swing, death settle
+  on a dying other player, respawn) plus local regression; local death stays vanilla.
+- **0.2.0 (released `v0.2.0`, commit `087f3ff`).** Configuration reload on world entry and
+  the `get_arm_pose` observation (contract v2, never replaces the arm pose) feeding the
+  item-use layer and swing follow-through; 14 tests; official launcher run captured item
+  use for golden apple, water bottle, shield, bow, crossbow, trident, spyglass, goat horn
+  and bundle, with regression checks.
+- **0.1.1 (registry-submitted build).** Fixed the landing squash while standing, rejected
+  truncated/malformed config files as a whole, corrected the `LICENSE` holder and the
+  config wording; installed from its release asset in the official launcher and re-checked
+  in game; `screenshots/01`–`07` were taken on the official 0.2.111 build (0.1.0 sources),
+  `08`–`12` on the local development build at Horizon `7da7e25c` (0.1.0-era).
 
 ## Building
 
@@ -496,12 +584,12 @@ All captures are real in-game screenshots taken with `horizon-ctl screenshot` in
 test worlds. They show the vanilla game world, which is normal for mod screenshots;
 no Silly Moves pack assets are shown and none are included in this repository.
 
-**0.2.0 and 0.3.0 were not re-photographed here.** No file was added to `screenshots/`
-for either version; the 0.1.x captures below are kept as state captures. The 0.2.0
-item-use, config-reload and regression captures and the 0.3.0 regression captures, logs
-and comparison montages are kept with the round-6 and round-7 review evidence in the
+**0.2.0–0.4.0 were not re-photographed here.** No file was added to `screenshots/` for
+those versions; the 0.1.x captures below are kept as state captures. The 0.2.0–0.4.0
+captures, logs and comparison montages are kept with the round review evidence in the
 workspace (`docs/review-all/round6/silly-dev/evidence/`,
-`docs/review-all/round7/silly-dev/evidence/`), outside this repository. `01`–`07` were
+`docs/review-all/round7/silly-dev/evidence/`, `docs/review-all/round9/silly-dev/evidence/`),
+outside this repository. `01`–`07` were
 taken on the official 0.2.111 launcher build (0.1.0 sources); `08`–`12` come from the
 local development build at Horizon `7da7e25c` (0.1.0-era, with the mixin CEM bridge that
 0.1.1 removed).

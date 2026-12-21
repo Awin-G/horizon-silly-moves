@@ -34,9 +34,12 @@ pub struct Config {
     /// and a light dying pose is added on top of vanilla's tip-over. Off
     /// leaves the living layers running on top of the vanilla death tilt.
     pub death: bool,
-    /// Swimming strokes and flutter kicks in water.
+    /// Swimming strokes and flutter kicks in water, and the wading (in water,
+    /// on the ground) and floating (in water, off the ground, not swimming)
+    /// layers.
     pub swim: bool,
-    /// Crawling (swim pose out of water).
+    /// Crawling (swim pose out of water), with a low-health crawl variant
+    /// (local player).
     pub crawl: bool,
     /// Climbing ladders/vines/scaffolding (local player: host `is_climbing`).
     pub climb: bool,
@@ -51,6 +54,12 @@ pub struct Config {
     /// state bridge is active, leave the local player to CEM; other players
     /// still use this mod (their CEM state is not bridged).
     pub yield_to_cem: bool,
+    /// Draw the local player's animated body in plain first person (off by
+    /// default). When on, the ordinary world body is shown in first person
+    /// with its head and head layers hidden and the world body's held items
+    /// hidden (the first-person hand pass still draws the hand and item).
+    /// Off leaves first person exactly as vanilla / 0.3.0.
+    pub first_person_body: bool,
 }
 
 impl Default for Config {
@@ -74,6 +83,7 @@ impl Default for Config {
             riding: true,
             strength: 1.0,
             yield_to_cem: true,
+            first_person_body: false,
         }
     }
 }
@@ -320,13 +330,14 @@ impl Config {
             riding: bool_field(trimmed, "riding", d.riding),
             strength: float_field(trimmed, "strength", d.strength).clamp(0.0, 2.0),
             yield_to_cem: bool_field(trimmed, "yield_to_cem", d.yield_to_cem),
+            first_person_body: bool_field(trimmed, "first_person_body", d.first_person_body),
         };
         Ok(cfg)
     }
 
     pub fn to_json(self) -> String {
         format!(
-            "{{\n  \"enabled\": {},\n  \"idle\": {},\n  \"locomotion\": {},\n  \"airborne\": {},\n  \"sneak\": {},\n  \"low_health\": {},\n  \"head\": {},\n  \"hurt\": {},\n  \"item_use\": {},\n  \"attack\": {},\n  \"death\": {},\n  \"swim\": {},\n  \"crawl\": {},\n  \"climb\": {},\n  \"elytra\": {},\n  \"riding\": {},\n  \"strength\": {:.2},\n  \"yield_to_cem\": {}\n}}\n",
+            "{{\n  \"enabled\": {},\n  \"idle\": {},\n  \"locomotion\": {},\n  \"airborne\": {},\n  \"sneak\": {},\n  \"low_health\": {},\n  \"head\": {},\n  \"hurt\": {},\n  \"item_use\": {},\n  \"attack\": {},\n  \"death\": {},\n  \"swim\": {},\n  \"crawl\": {},\n  \"climb\": {},\n  \"elytra\": {},\n  \"riding\": {},\n  \"strength\": {:.2},\n  \"yield_to_cem\": {},\n  \"first_person_body\": {}\n}}\n",
             self.enabled,
             self.idle,
             self.locomotion,
@@ -345,6 +356,7 @@ impl Config {
             self.riding,
             self.strength,
             self.yield_to_cem,
+            self.first_person_body,
         )
     }
 }
@@ -364,6 +376,7 @@ mod tests {
             attack: false,
             death: false,
             yield_to_cem: false,
+            first_person_body: true,
             ..Config::default()
         };
         let back = Config::from_json(&cfg.to_json()).unwrap();
@@ -381,6 +394,7 @@ mod tests {
         assert!(old.item_use && old.attack);
         assert!(old.death);
         assert!(old.yield_to_cem);
+        assert!(!old.first_person_body, "first-person body is opt-in");
         assert!(Config::from_json("not json").is_err());
         assert!(Config::from_json("[]").is_err());
         assert!(Config::from_json("{\"enabled\": false,").is_err());
@@ -414,11 +428,26 @@ mod tests {
         assert!(attack_off.item_use && !attack_off.attack && attack_off.death);
         let death_off = Config::from_json("{\"death\": false}").unwrap();
         assert!(death_off.item_use && death_off.attack && !death_off.death);
+        // The 0.3.0 file (18 keys, no `first_person_body`): off by default.
+        let old_030 = Config::from_json(
+            "{\"enabled\": true, \"idle\": true, \"locomotion\": true, \"airborne\": true, \"sneak\": true, \"low_health\": true, \"head\": true, \"hurt\": true, \"item_use\": true, \"attack\": true, \"death\": true, \"swim\": true, \"crawl\": true, \"climb\": true, \"elytra\": true, \"riding\": true, \"strength\": 1.00, \"yield_to_cem\": true}",
+        )
+        .unwrap();
+        assert!(!old_030.first_person_body && old_030.enabled && old_030.swim);
+        assert!(old_030.death && old_030.item_use && old_030.attack);
         // Full round trip keeps them, and the written file carries both keys.
         let text = Config::default().to_json();
         assert!(text.contains("\"item_use\": true"));
         assert!(text.contains("\"attack\": true"));
         assert!(text.contains("\"death\": true"));
+        assert!(text.contains("\"first_person_body\": false"));
+        let body_on = Config::from_json("{\"first_person_body\": true}").unwrap();
+        assert!(body_on.first_person_body && body_on.enabled);
+        assert!(
+            Config::from_json(&body_on.to_json())
+                .unwrap()
+                .first_person_body
+        );
         let back = Config::from_json(&text).unwrap();
         assert_eq!(back, Config::default());
     }

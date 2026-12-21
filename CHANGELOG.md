@@ -4,6 +4,110 @@ All notable changes to **Silly Moves** (`sillymoves`) are recorded here. The for
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the
 mod's own `0.x` numbering.
 
+## 0.4.0 — 2026-12-22
+
+Adds an opt-in first-person body, wading and floating layers for standing in water, and
+low-health sneak and crawl variants, and corrects the README's upstream 0.5.1 scope.
+0.3.0 (`v0.3.0`) stays the released version.
+
+### Added
+
+- **First-person body (`first_person_body`, default `false`).** The mod now implements
+  `render_first_person_body` (a plain client listen hook, no mixin): when `enabled` and
+  `first_person_body` are true it sets `show = true` so the ordinary animated player body
+  is drawn in plain first person too, with every existing layer (idle, walk/run, sneak,
+  low health, hurt, item use, swing, wading/floating, landing, ...) applying unchanged.
+  The head (and the hat with it), `Helmet`, `HeadItem`, `Ears` and `Cosmetics` layers are
+  hidden so nothing clips into the camera; the world body's `HeldItems` are hidden because
+  the separate first-person hand pass draws the hand and item (so a held apple, spyglass
+  or shield appears once); the cape is hidden by name (it has no layer switch). The body
+  is drawn 0.22 blocks behind the camera along the player's facing, so the torso does not
+  plaster over the view when looking down; the arms, torso and legs stay visible (walk/run
+  arm swing, steps, sneak, low-health and item-use body motion). F5, spectator, sleeping
+  and the death screen are left to vanilla and do not ask the hook; with `enabled: false`
+  or `first_person_body: false` first person is exactly as in 0.3.0.
+- **Wading and floating layers (`swim` group).** Original motion for standing in water:
+  - **Wading** (`in_water && on_ground`): heavier, slower high steps with the body sunk a
+    little and leaning forward, the arms held out for balance, a slow water bob and sway;
+    the walk/run swing is reduced and the wade layer supplies the steps. It also covers
+    standing on the bottom of deep water, which the client reports as on the ground.
+  - **Floating** (`in_water && !on_ground && !swimming`, i.e. not the swim pose): slow
+    sculling arms, treading legs, a gentle bob and sway, the body tipped a little back
+    with the head up; walking layers are off and the idle/head layers are mostly damped.
+  Both are damped by riding and climbing, skip the arms while an item is in use (the
+  item-use layer still adds head/torso motion), and apply to other players from their
+  synced in-water flag and fused ground state. The swim pose (sprinting in water with the
+  eyes submerged) keeps its own branch and stroke layer. `swim: false` turns all of them
+  off.
+- **Low-health sneak and crawl variants (local player only; health is unreadable for
+  others).** Below 35 % health, sneaking adds a deeper curl and drop with the right hand
+  pressed to the chest and the left arm bracing plus a slow tremor; crawling slows down,
+  stays closer to the ground, drags the left arm under the chest instead of reaching and
+  shivers. Both are extra layers on top of the ordinary sneak/crawl and low-health layers
+  and follow the existing blend-in (35 %) / full (15 %) ramp.
+- **Configuration key `first_person_body`** (`false`). The written file now has 19 keys;
+  a 0.3.0 file without the key loads with it off, and `G` writes the 19-key form.
+- **Tests.** 27 tests (up from 21): the first-person body options (off by default; enabled
+  hides the head, head layers, held items and cape; disabled master or option leaves a
+  fresh body untouched; offset 0.22 back along yaw 0/90/180/−90), the 18-key/19-key config
+  compatibility and `first_person_body` round trip, the water weights (wading vs floating,
+  off, damped), the wading and floating pose shapes and determinism, the low-health sneak
+  and crawl pose shapes and determinism, and that the extra poses leave the arms alone
+  while an item is in use.
+
+### Changed
+
+- **README.** New first-person body section and table rows for wading/floating; low-health
+  row and limitations updated; other-players matrix adds the in-water flag and says that
+  wading/floating for others use the synced water flag and fused ground state; `swim`,
+  `crawl`, `low_health` key descriptions updated; configuration sample/table add
+  `first_person_body` (19 keys, older files load with it off). "Differences from upstream"
+  now follows the 0.5.1 files: no fishing-rod action (`isHoldingFishingRod*` are defined
+  but never referenced), no `minecraft:potion` drinks (honey bottle and milk bucket only),
+  0.5.1 is the final version and the project is set to be archived; the wading/floating
+  layers are original motion for the same situations. Verification replaced with 0.4.0
+  plus condensed 0.3.0/0.2.0/0.1.1 history; screenshots provenance notes 0.2.0–0.4.0
+  captures live with the round evidence.
+- **Version** `0.4.0` in `Cargo.toml`, `Cargo.lock`, `horizon-mod.toml` and the README.
+  `screenshots/01`–`12` were not retaken.
+
+### Verified
+
+- `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
+  (27 passed), `cargo horizon-mod build` and `cargo horizon-mod check` pass; the package
+  now lists `hook:render_first_person_body` (plus its fields) and keeps `hook:get_arm_pose`
+  at contract v2 (hash matching the pinned SDK).
+- Official launcher **0.2.111** (Nightly `c666da0`, isolated launcher home and game
+  folder; local `.hmod` install, `native-c666da0-34a7263fe814`, prebuilt game / API-only
+  path): an 18-key config loaded with `first_person_body` off and `G` wrote the 19-key
+  file with `"first_person_body": false`; `first_person_body: true` was captured at eye
+  level (no head/helmet clipping, HUD normal, only the vanilla hand and apple), looking
+  down at 55–85° (HUD hidden: arms/shoulders at 60°, chest/arms/legs at 72°, the whole
+  body at 85°), walking and sprinting (`sprinting: true`), sneaking, low health, item use
+  with the apple (`using {slot:0, ticks:19}`), spyglass and shield (one item each; no
+  second world-body item), F5 both views, spectator, the death screen and sleeping in a
+  bed (no duplicate body, no panic); the `first_person_body: false` control matched the
+  0.3.0 first person. Water: wading in a 1-deep pool (slower walk with high steps, arms
+  out), floating at the surface after rising in a 3-deep pool (`on_ground: false`),
+  sprint-swimming at the bottom (existing swim pose), and a dry-shore control. Low health:
+  low sneak vs normal sneak, and low crawl vs normal crawl in a one-block-high tunnel.
+- Not run: a two-client LAN session (remote wading/floating and earlier remote items),
+  the first-person body with Holdfast or another body mod, spear/brush/bundle captures and
+  the `attack: false` A/B, a clean sleeping frame without the chat overlay.
+
+### Known issues and limits
+
+- The first-person body is opt-in; with the HUD shown the hotbar overlaps the torso when
+  looking down (about 55° and steeper) and the body only enters view at those angles
+  because it is drawn 0.22 blocks behind the camera; the body's arms are the world model's
+  arms and are not aligned with the separate first-person hand. It is not tested with
+  other first-person body mods; Holdfast only draws the hand and is expected to coexist.
+- Wading is `in_water && on_ground`, so standing on the bottom of deep water gets the
+  wading layer; floating needs leaving the bottom without starting the sprint swim pose.
+  Other players' on-ground flag can lag by a ping, which can briefly pick the wrong water
+  layer; remote wading/floating are not LAN-tested.
+- Low-health sneak/crawl variants need the local health fraction and stay local-only.
+
 ## 0.3.0 — 2026-12-22
 
 Another player's ground state is now driven by the client's synced `MobRender.on_ground`

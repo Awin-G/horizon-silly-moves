@@ -16,9 +16,10 @@
 //!   `+y` is down.
 //!
 //! The state machine picks one of: idle, walk, run, sneak (idle/walk),
-//! airborne (jump, fall, landing), swim, crawl, elytra, climb, ride, and
-//! layers hurt, low health, item use and swing follow-through over the
-//! grounded poses. Weights come from the per-player state snapshot
+//! airborne (jump, fall, landing), swim, crawl, elytra, climb, ride, wading
+//! (in water on the ground) and floating (in water off the ground, not in the
+//! swim pose), and layers hurt, low health (with sneak and crawl variants),
+//! item use and swing follow-through over the grounded poses. Weights come from the per-player state snapshot
 //! (`state.rs`): `walk_animation_speed`, on-ground, sprinting, vertical
 //! velocity, health (local), hurt timer, riding, climbing, and the item-use
 //! and swing state observed through `get_arm_pose` for the local player and
@@ -599,6 +600,218 @@ fn apply_use_pose(p: &mut Parts, d: &UsePose, upper: f32, lower: f32, free_right
     };
 }
 
+/// A direct pose delta for the water and low-health variant layers: it can
+/// move and tilt every part, including both arms, both legs and the root.
+/// Scaled as a whole by one weight; the arm fields are skipped when an item
+/// is in use (the used arm stays with vanilla's use pose).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ExtraPose {
+    pub root_x: f32,
+    pub root_y: f32,
+    pub root_pitch: f32,
+    pub root_roll: f32,
+    pub body_pitch: f32,
+    pub body_roll: f32,
+    pub body_yaw: f32,
+    pub body_y: f32,
+    pub head_pitch: f32,
+    pub head_roll: f32,
+    pub head_yaw: f32,
+    pub head_y: f32,
+    /// `[right, left]` arm pitch (`+` back, `-` forward).
+    pub arm_pitch: [f32; 2],
+    /// `[right, left]` outward swing (the left arm's z sign is flipped when
+    /// applied, so a positive value moves both arms outward).
+    pub arm_out: [f32; 2],
+    /// `[right, left]` arm yaw.
+    pub arm_yaw: [f32; 2],
+    /// `[right, left]` leg pitch (`+` back, `-` forward).
+    pub leg_pitch: [f32; 2],
+    /// `[right, left]` outward leg roll (left is flipped when applied).
+    pub leg_roll: [f32; 2],
+}
+
+/// Applies a direct delta scaled by `w`. `arms` is false while an item is in
+/// use: the legs, torso, head and root still move, the arms stay untouched.
+fn apply_extra_pose(p: &mut Parts, d: &ExtraPose, w: f32, arms: bool) {
+    let w = w.clamp(0.0, 1.0);
+    if w <= 0.0 {
+        return;
+    }
+    p.root.x += d.root_x * w;
+    p.root.y += d.root_y * w;
+    p.root.x_rot += d.root_pitch * w;
+    p.root.z_rot += d.root_roll * w;
+    p.body.x_rot += d.body_pitch * w;
+    p.body.z_rot += d.body_roll * w;
+    p.body.y_rot += d.body_yaw * w;
+    p.body.y += d.body_y * w;
+    p.head.x_rot += d.head_pitch * w;
+    p.head.z_rot += d.head_roll * w;
+    p.head.y_rot += d.head_yaw * w;
+    p.head.y += d.head_y * w;
+    p.right_leg.x_rot += d.leg_pitch[0] * w;
+    p.left_leg.x_rot += d.leg_pitch[1] * w;
+    p.right_leg.z_rot += d.leg_roll[0] * w;
+    p.left_leg.z_rot -= d.leg_roll[1] * w;
+    if arms {
+        p.right_arm.x_rot += d.arm_pitch[0] * w;
+        p.left_arm.x_rot += d.arm_pitch[1] * w;
+        p.right_arm.z_rot += d.arm_out[0] * w;
+        p.left_arm.z_rot -= d.arm_out[1] * w;
+        p.right_arm.y_rot += d.arm_yaw[0] * w;
+        p.left_arm.y_rot += d.arm_yaw[1] * w;
+    }
+}
+
+/// Water-layer weights: `(wade, float)`. Wading is in water with the feet on
+/// the ground; floating is in water off the ground without the swim pose
+/// (`Pose::Swimming` and the elytra pose have their own branch before these).
+/// Both are off when the `swim` group is off and damped by riding and
+/// climbing. For other players `in_water` is `living.is_in_water` and
+/// `on_ground` is the fused state from `state.rs` (synced `MobRender.on_ground`
+/// plus velocity); their `on_ground` can lag by a ping.
+pub fn water_weights(
+    enabled: bool,
+    in_water: bool,
+    on_ground: bool,
+    ride: f32,
+    climb: f32,
+) -> (f32, f32) {
+    if !enabled || !in_water {
+        return (0.0, 0.0);
+    }
+    let damp = (1.0 - 0.80 * ride.clamp(0.0, 1.0)) * (1.0 - 0.85 * climb.clamp(0.0, 1.0));
+    if on_ground { (damp, 0.0) } else { (0.0, damp) }
+}
+
+/// Wading: in water with the feet on the ground (shallow water, or standing
+/// on the bottom before the swim pose takes over). Original motion: a
+/// heavier, slower high step with the arms held out for balance, the body
+/// sunk a little and leaning forward, and a slow bob with the water. `moving`
+/// is the 0..1 walking strength and `walk_pos` the limb swing position.
+fn wade_pose(t: f32, walk_pos: f32, moving: f32) -> ExtraPose {
+    let m = moving.clamp(0.0, 1.0);
+    let c = (walk_pos * 0.6662).cos();
+    let s = (walk_pos * 0.6662).sin();
+    let bob = (t * 0.20).sin();
+    let step = 0.42 * m;
+    ExtraPose {
+        // Sunk a little into the water; a slow idle bob and a small step bob.
+        root_y: 0.35 + 0.16 * bob + 0.14 * (c.abs() - 0.4) * m,
+        root_x: 0.10 * s * m,
+        root_pitch: 0.02,
+        root_roll: 0.025 * s * m,
+        body_pitch: 0.10 + 0.04 * m,
+        body_roll: 0.04 * s * m,
+        body_yaw: 0.05 * s * m,
+        body_y: 0.35 + 0.06 * (c.abs() - 0.4) * m,
+        // Head kept up out of the water.
+        head_pitch: -0.14 - 0.03 * m,
+        head_roll: -0.02 * s * m,
+        head_yaw: -0.03 * s * m,
+        head_y: 0.0,
+        // Arms out for balance, drifting a little against the steps.
+        arm_pitch: [-0.22 + 0.12 * c * m, -0.22 - 0.12 * c * m],
+        arm_out: [0.32 + 0.06 * m, 0.32 + 0.06 * m],
+        arm_yaw: [-0.10, 0.10],
+        // High, wide steps: each knee lifts forward in turn.
+        leg_pitch: [c * step - 0.06 * m, -c * step - 0.06 * m],
+        leg_roll: [0.10 + 0.03 * s * m, -0.10 + 0.03 * s * m],
+    }
+}
+
+/// Floating: in water, off the ground, in the ordinary standing or crouching
+/// pose (the swim pose has its own branch). Original motion: slow sculling
+/// arms, treading legs and a gentle bob, the body tipped a little back with
+/// the head up out of the water. It has no phase in `walk_pos`: a floating
+/// player is not walking.
+fn float_pose(t: f32) -> ExtraPose {
+    let scull = (t * 0.20).sin();
+    let scull2 = (t * 0.20 + 0.9).sin();
+    let tread = (t * 0.17).sin();
+    let tread2 = (t * 0.17 + 0.7).sin();
+    let bob = (t * 0.11).sin();
+    let sway = (t * 0.08 + 0.4).sin();
+    ExtraPose {
+        root_y: 0.55 + 0.20 * bob,
+        root_x: 0.12 * sway,
+        root_pitch: 0.02 * bob,
+        root_roll: 0.035 * sway,
+        body_pitch: -0.06 + 0.025 * bob,
+        body_roll: 0.03 * sway,
+        body_yaw: 0.03 * sway,
+        body_y: 0.15,
+        head_pitch: -0.16 + 0.03 * bob,
+        head_roll: -0.02 * sway,
+        head_yaw: 0.04 * sway,
+        head_y: 0.0,
+        // Sculling: both arms out and forward, sweeping in slow opposition.
+        arm_pitch: [-0.28 + 0.16 * scull, -0.28 - 0.16 * scull2],
+        arm_out: [0.62 + 0.10 * scull2, 0.62 + 0.10 * scull],
+        arm_yaw: [-0.12 * scull, 0.12 * scull2],
+        // Treading: the legs alternate, apart and slightly bent.
+        leg_pitch: [0.10 + 0.20 * tread, 0.10 - 0.20 * tread2],
+        leg_roll: [0.14 + 0.04 * tread, -0.14 - 0.04 * tread2],
+    }
+}
+
+/// Low-health sneak: lower and curled further in than the ordinary sneak,
+/// the right hand pressed against the chest and the left arm bracing, with a
+/// slow tremor. Local player only (health is not readable for others).
+fn low_sneak_pose(t: f32) -> ExtraPose {
+    let tremor = (t * 0.07).sin();
+    let shiver = (t * 1.45).sin();
+    ExtraPose {
+        root_y: 0.90 + 0.04 * tremor,
+        root_x: 0.08 * tremor,
+        root_pitch: 0.06 + 0.02 * tremor,
+        root_roll: 0.035 * tremor + 0.012 * shiver,
+        body_pitch: 0.22,
+        body_roll: 0.03 * tremor,
+        body_yaw: 0.04,
+        body_y: 0.70,
+        head_pitch: 0.26 + 0.03 * tremor,
+        head_roll: 0.05 * tremor,
+        head_yaw: -0.05,
+        head_y: 0.55,
+        // Right hand in to the chest, left arm bracing forward.
+        arm_pitch: [-0.42, -0.28],
+        arm_out: [-0.28, 0.18],
+        arm_yaw: [0.24, -0.06],
+        leg_pitch: [0.18, -0.14],
+        leg_roll: [0.06, -0.06],
+    }
+}
+
+/// Low-health crawling: slower, closer to the ground, the left arm dragging
+/// under the chest instead of reaching, and a small shiver. Local player only
+/// (health is not readable for others).
+fn low_crawl_pose(t: f32) -> ExtraPose {
+    let shiver = (t * 0.45).sin();
+    let drag = (t * 0.30).sin();
+    ExtraPose {
+        root_y: 0.30 + 0.04 * drag,
+        root_x: 0.04 * drag,
+        root_pitch: 0.03,
+        root_roll: 0.04 * shiver,
+        body_pitch: 0.08,
+        body_roll: 0.03 * shiver,
+        body_yaw: 0.03 * drag,
+        body_y: 0.28,
+        head_pitch: 0.14 + 0.03 * drag,
+        head_roll: 0.03 * shiver,
+        head_yaw: 0.0,
+        head_y: 0.0,
+        // The left arm holds under the chest instead of reaching forward.
+        arm_pitch: [0.0, 0.34 + 0.06 * drag],
+        arm_out: [0.0, -0.20],
+        arm_yaw: [0.0, 0.10],
+        leg_pitch: [0.06 + 0.06 * drag, -0.04],
+        leg_roll: [0.02, -0.03],
+    }
+}
+
 /// The death layer's weights: `(death, alive)`. While a player is alive (or
 /// the `death` switch is off) they are `(0, 1)` and nothing changes. Once
 /// `death_time` is positive the ordinary layers fade out over the first three
@@ -711,7 +924,15 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
             } else if cfg.crawl {
                 // Crawling on the ground with the swim pose: wriggle, reach
                 // forward hand over hand, look ahead.
-                let w = 0.55 + 0.45 * moving;
+                // Low health slows the crawl and runs the low-crawl layer
+                // below: closer to the ground, one arm dragging under the
+                // chest, a small shiver (local player only).
+                let low = if cfg.low_health && input.is_local {
+                    smoothstep(0.35, 0.15, input.health_frac)
+                } else {
+                    0.0
+                };
+                let w = (0.55 + 0.45 * moving) * (1.0 - 0.35 * low);
                 let ph = t * 0.34 + input.walk_pos * 0.15;
                 let s = ph.sin();
                 p.body.z_rot += 0.07 * s * w;
@@ -729,6 +950,9 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
                 p.right_leg.z_rot += 0.10 * w;
                 p.left_leg.z_rot -= 0.10 * w;
                 p.root.y += 0.10 * s.abs() * w;
+                if low > 0.0 {
+                    apply_extra_pose(&mut p, &low_crawl_pose(t), low, !input.using_item);
+                }
             }
         } else if gliding && cfg.elytra {
             // Elytra: arms swept back and out like wings, legs together, a
@@ -758,6 +982,10 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
         0.0
     };
     let ride = if cfg.riding && input.riding { 1.0 } else { 0.0 };
+    // Water layers: wading (in water, on the ground) and floating (in water,
+    // off the ground, not in the swim pose). Computed before the other
+    // weights so walk/run, idle, head, low health and landing can make room.
+    let (wade, float) = water_weights(cfg.swim, input.in_water, input.on_ground, ride, climb);
     let sp = input.walk_speed.clamp(0.0, 1.0);
     let moving0 = smoothstep(0.05, 0.32, sp);
     // Sprinting is known for the local player from the host. For another
@@ -768,7 +996,9 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
         sp > 0.93
     };
     let run = if sprint && moving0 > 0.0 { 1.0 } else { 0.0 };
-    let sneak = if crouching { 1.0 } else { 0.0 };
+    // A floating player is not walking a sneak: the float layer takes over
+    // the body (and the arms while not using an item).
+    let sneak = if crouching { 1.0 - 0.75 * float } else { 0.0 };
     // Low health: Silly Moves uses < 30 % health; we begin to blend at 35 %
     // and reach full low-health posture at 15 %. Only the local player's
     // health is readable.
@@ -776,7 +1006,8 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
         smoothstep(0.35, 0.15, input.health_frac)
     } else {
         0.0
-    } * (1.0 - 0.8 * ride);
+    } * (1.0 - 0.8 * ride)
+        * (1.0 - 0.55 * float);
     let hurt = if cfg.hurt {
         input.hurt.clamp(0.0, 1.0)
     } else {
@@ -796,10 +1027,16 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
     // state that owns the body (sneak, ride, climb, water, elytra) is always
     // grounded for walk/run/landing purposes.
     let grounded = input.on_ground || !air_ok;
-    let moving =
-        moving0 * if grounded { 1.0 } else { 0.0 } * (1.0 - 0.80 * climb) * (1.0 - 0.90 * ride);
+    // Wading is a slower gait (the wade layer supplies its own steps) and
+    // floating is not walking at all, so the walk/run layers are reduced.
+    let moving = moving0
+        * if grounded { 1.0 } else { 0.0 }
+        * (1.0 - 0.80 * climb)
+        * (1.0 - 0.90 * ride)
+        * (1.0 - 0.55 * wade)
+        * (1.0 - float);
     let land = if cfg.airborne && grounded && climb < 0.5 && ride < 0.5 {
-        input.land.clamp(0.0, 1.0)
+        input.land.clamp(0.0, 1.0) * (1.0 - 0.55 * float) * (1.0 - 0.35 * wade)
     } else {
         0.0
     };
@@ -840,7 +1077,9 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
             * (1.0 - 0.80 * sneak)
             * (1.0 - 0.55 * low)
             * (1.0 - 0.85 * climb)
-            * (1.0 - 0.45 * ride);
+            * (1.0 - 0.45 * ride)
+            * (1.0 - 0.70 * float)
+            * (1.0 - 0.45 * wade);
         let breath = (t * 0.115).sin();
         let breath2 = (t * 0.115 + 0.9).sin();
         let sway = (t * 0.065).sin();
@@ -880,7 +1119,9 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
             * (1.0 - 0.5 * low)
             * (1.0 - 0.80 * climb)
             * (1.0 - 0.5 * ride)
-            * (1.0 - head_calm * use_upper);
+            * (1.0 - head_calm * use_upper)
+            * (1.0 - 0.55 * float)
+            * (1.0 - 0.35 * wade);
         p.head.y_rot += (0.10 * (t * 0.052).sin() + 0.035 * (t * 0.16 + 0.7).sin()) * hw;
         p.head.x_rot += (0.045 * (t * 0.075 + 0.4).sin() + 0.02 * (t * 0.19).sin()) * hw;
         p.head.z_rot += 0.05 * (t * 0.048 + 1.2).sin() * hw;
@@ -992,6 +1233,15 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
         p.body.y_scale *= 1.0 + 0.02 * (t * 0.16).sin() * lo;
     }
 
+    // ---- low-health sneak: lower, curled, guarding the chest ----------------
+    // Only the local player's health is readable; the ordinary sneak layer
+    // already runs above, this adds the extra curl, drop, chest guard and
+    // tremor on top of it (and on top of the low-health layer).
+    let low_sneak = low * sneak;
+    if cfg.low_health && cfg.sneak && low_sneak > 0.001 {
+        apply_extra_pose(&mut p, &low_sneak_pose(t), low_sneak, !input.using_item);
+    }
+
     // ---- climb: hands reaching up alternately, knees stepping, body bob -----
     if cfg.climb && climb > 0.0 {
         let cl = climb;
@@ -1039,6 +1289,28 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
         p.root.z_rot += 0.018 * (t * 0.14).sin() * r;
         p.root.y += 0.12 * (t * 0.18 + 0.6).sin() * r;
         p.body.x_rot += 0.03 * r;
+    }
+
+    // ---- water: wading (in water, on the ground) and floating (in water, off
+    // the ground, not in the swim pose) ---------------------------------------
+    // The swim pose has its own branch above. Wading: slower high steps with
+    // balancing arms; floating: slow sculling arms, treading legs and a gentle
+    // bob. Both are damped by riding and climbing and skipped when the `swim`
+    // group is off; the arms are skipped while an item is in use (the used
+    // arm stays with vanilla's use pose, the item-use layer still adds head
+    // and torso motion). Other players get the same layers from their synced
+    // water flag and fused ground state.
+    if cfg.swim && wade > 0.0 {
+        let wade_moving = moving0 * (1.0 - 0.80 * climb) * (1.0 - 0.90 * ride);
+        apply_extra_pose(
+            &mut p,
+            &wade_pose(t, input.walk_pos, wade_moving),
+            wade,
+            !input.using_item,
+        );
+    }
+    if cfg.swim && float > 0.0 {
+        apply_extra_pose(&mut p, &float_pose(t), float, !input.using_item);
     }
 
     // ---- airborne: jump, fall, landing --------------------------------------
@@ -1521,5 +1793,113 @@ mod tests {
         let mut p = zero_parts();
         apply_use_pose(&mut p, &a, 0.0, 0.0, true);
         assert!(p.list().iter().all(|pose| *pose == zero_pose()));
+    }
+
+    #[test]
+    fn water_weights_pick_wading_or_floating_and_are_damped() {
+        // Not in water, or the swim group off: neither layer runs.
+        assert_eq!(water_weights(true, false, true, 0.0, 0.0), (0.0, 0.0));
+        assert_eq!(water_weights(false, true, true, 0.0, 0.0), (0.0, 0.0));
+        // In water on the ground: wading only. In water off the ground (not
+        // in the swim pose, which has its own branch): floating only.
+        assert_eq!(water_weights(true, true, true, 0.0, 0.0), (1.0, 0.0));
+        assert_eq!(water_weights(true, true, false, 0.0, 0.0), (0.0, 1.0));
+        // Riding and climbing damp both.
+        let (wade, float) = water_weights(true, true, true, 1.0, 0.0);
+        assert!((wade - 0.20).abs() < 1e-6 && float == 0.0);
+        let (wade, float) = water_weights(true, true, false, 0.0, 1.0);
+        assert!(wade == 0.0 && (float - 0.15).abs() < 1e-6);
+        let (wade, _) = water_weights(true, true, true, 1.0, 1.0);
+        assert!((wade - 0.20 * 0.15).abs() < 1e-6);
+    }
+
+    #[test]
+    fn wading_steps_and_floating_sculls_are_original_and_deterministic() {
+        // Wading: deterministic; the body is sunk, leans forward and keeps
+        // the head up; the arms are held out; the steps grow with movement and
+        // a still player keeps only the slow water bob.
+        let still = wade_pose(3.0, 0.0, 0.0);
+        assert_eq!(still, wade_pose(3.0, 0.0, 0.0));
+        let moving = wade_pose(3.0, 3.3, 1.0);
+        assert!(moving.root_y > 0.0 && moving.body_y > 0.0);
+        assert!(moving.body_pitch > 0.05 && moving.head_pitch < 0.0);
+        assert!(moving.arm_out[0] > 0.2 && moving.arm_out[1] > 0.2);
+        assert!(moving.leg_pitch[0].abs() > 0.2 || moving.leg_pitch[1].abs() > 0.2);
+        assert!(moving.root_y != still.root_y, "steps change the bob");
+        // The slow bob keeps moving even when standing in the water.
+        assert!(wade_pose(1.0, 0.0, 0.0).root_y != wade_pose(9.0, 0.0, 0.0).root_y);
+        // Floating: deterministic; gentle bob, body tipped back with the head
+        // up, both arms sculling out, legs treading alternately.
+        let f1 = float_pose(2.0);
+        assert_eq!(f1, float_pose(2.0));
+        assert!(f1.arm_out[0] > 0.5 && f1.arm_out[1] > 0.5);
+        assert!(f1.arm_pitch[0] < 0.0 && f1.arm_pitch[1] < 0.0);
+        assert!(f1.head_pitch < 0.0 && f1.body_pitch <= 0.0);
+        assert!(f1.leg_roll[0] > 0.0 && f1.leg_roll[1] < 0.0);
+        let samples: Vec<f32> = (0..80).map(|i| float_pose(i as f32 * 0.5).root_y).collect();
+        let lo = samples.iter().cloned().fold(f32::INFINITY, f32::min);
+        let hi = samples.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!(hi - lo > 0.2, "the bob should be visible");
+        let kick = float_pose(1.2);
+        assert!(
+            kick.leg_pitch[0] != kick.leg_pitch[1],
+            "legs tread in turns"
+        );
+    }
+
+    #[test]
+    fn low_health_sneak_and_crawl_variants_are_extra_and_deterministic() {
+        // Low-health sneak: lower than the ordinary sneak, curled, right hand
+        // inward to the chest, the other arm bracing; a living tremor.
+        let s = low_sneak_pose(4.0);
+        assert_eq!(s, low_sneak_pose(4.0));
+        assert!(s.root_y > 0.5 && s.body_pitch > 0.15 && s.body_y > 0.4);
+        assert!(s.head_pitch > 0.2 && s.head_y > 0.3);
+        assert!(s.arm_pitch[0] < -0.3 && s.arm_out[0] < 0.0);
+        assert!(s.arm_pitch[1] < 0.0 && s.arm_out[1] > 0.0);
+        assert!(s.root_roll != low_sneak_pose(9.0).root_roll, "tremor");
+        // Low-health crawl: closer to the ground, the left arm held under the
+        // chest (pulled back against the crawl reach), a shiver.
+        let c = low_crawl_pose(4.0);
+        assert_eq!(c, low_crawl_pose(4.0));
+        assert!(c.root_y > 0.2 && c.body_y > 0.2);
+        assert!(c.head_pitch > 0.1);
+        assert!(c.arm_pitch[1] > 0.25, "left arm is dragged under the chest");
+        assert!(c.arm_pitch[0] == 0.0, "the reaching arm is left to crawl");
+        assert!(c.root_roll != low_crawl_pose(9.0).root_roll, "shiver");
+        // The crawl pacing in `animate` uses the same low ramp as the low
+        // layer: blend-in at 35 %, full at 15 %.
+        assert_eq!(smoothstep(0.35, 0.15, 0.35), 0.0);
+        assert_eq!(smoothstep(0.35, 0.15, 0.15), 1.0);
+        assert!(smoothstep(0.35, 0.15, 0.22) > 0.5);
+    }
+
+    #[test]
+    fn extra_poses_leave_the_arms_alone_while_an_item_is_in_use() {
+        let d = float_pose(2.0);
+        // With the arms: every arm field moves.
+        let mut p = zero_parts();
+        apply_extra_pose(&mut p, &d, 1.0, true);
+        assert!(p.right_arm.x_rot != 0.0 && p.left_arm.x_rot != 0.0);
+        assert!(p.right_arm.z_rot != 0.0 && p.left_arm.z_rot != 0.0);
+        assert!(p.right_arm.y_rot != 0.0 && p.left_arm.y_rot != 0.0);
+        // Without the arms (item in use): the arms stay exactly where vanilla
+        // put them; torso, head, legs and root still move.
+        let mut q = zero_parts();
+        apply_extra_pose(&mut q, &d, 1.0, false);
+        assert_eq!(q.right_arm, zero_pose());
+        assert_eq!(q.left_arm, zero_pose());
+        assert!(q.body.x_rot != 0.0 && q.head.x_rot != 0.0);
+        assert!(q.right_leg.x_rot != 0.0 && q.left_leg.x_rot != 0.0);
+        assert!(q.root.y != 0.0);
+        // Zero weight is a no-op, and the left arm's outward sign is flipped.
+        let mut z = zero_parts();
+        apply_extra_pose(&mut z, &d, 0.0, true);
+        assert!(z.list().iter().all(|pose| *pose == zero_pose()));
+        let mut l = zero_parts();
+        let mut d2 = d;
+        d2.arm_out = [0.4, 0.4];
+        apply_extra_pose(&mut l, &d2, 1.0, true);
+        assert!(l.right_arm.z_rot > 0.0 && l.left_arm.z_rot < 0.0);
     }
 }

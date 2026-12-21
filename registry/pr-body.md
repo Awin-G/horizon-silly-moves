@@ -36,8 +36,8 @@ second box (which is about ports and translations) does not apply.
 
 - **Release asset:** `sillymoves-0.2.0.hmod`, 106898 bytes, SHA-256 `449ee735614b34047b37a8347c5cd42cb0a3ae41a999455662e737ae26f72ef2`, attached
   to tag `v0.2.0`: https://github.com/Awin-G/horizon-silly-moves/releases/download/v0.2.0/sillymoves-0.2.0.hmod
-- **0.2.0 supersedes the earlier 0.1.1 / 0.1.0 pre-release versions** (which remain
-  published for history; 0.1.0 was never in the registry). 0.2.0 adds:
+- **0.2.0 supersedes the earlier 0.1.1 and 0.1.0 versions** (both remain published on the
+  mod repository for history; neither was published to the registry). 0.2.0 adds:
   - **Configuration reload on world entry.** `config/sillymoves.txt` is now read when a
     world is entered; edit it, leave to the title screen and enter a world again (or
     restart) and the new values apply. In-world edits are still not live and are
@@ -48,8 +48,8 @@ second box (which is about ports and translations) does not apply.
     the vanilla use animation: eat, drink, block (shield), aim (bow, crossbow, trident,
     spear), spyglass, goat horn, brush and generic/bundle. It poses the head, torso and
     legs and leaves the arms to vanilla's own use pose and the item's `arm_pose`.
-  - **Light attack/use swing follow-through** on torso and head while
-    `LivingEntity.isSwinging`; the arm swing remains vanilla.
+  - **Light attack/use swing follow-through** on torso and head while `get_arm_pose`
+    reports a swing (`is_swinging`; non-empty hand only); the arm swing remains vanilla.
   - Other players' use and swing state is observed through the `get_arm_pose` hook
     (`HumanoidRenderState`: use hand, ticks, use animation, swing flag, handedness),
     which is asked only for a non-empty hand; the hook never replaces the arm pose.
@@ -74,7 +74,8 @@ second box (which is about ports and translations) does not apply.
   then run in a world. The release asset is byte-identical to the built package. A full
   independent QA pass covered four config-reload scenarios (title-screen edit → enter;
   in-world edit not live; `G` writes the 17-key file; old 15-key file loads new keys on),
-  eight item-use types with an `item_use: false` control, swing, and idle / walk / run /
+  eight item-use types in QA (plus a bundle capture in the development run) with an
+  `item_use: false` control, swing, and idle / walk / run /
   jump / fall / landing / sneak / hurt / low-health regressions. `add-github` was rate-
   limited during development; the release asset was downloaded and matches the package
   SHA-256 above.
@@ -131,17 +132,19 @@ second box (which is about ports and translations) does not apply.
   left to vanilla. Not tested with Body Motion or other third-person animation mods;
   both drive the same pose hook, so effects may layer or override each other.
 - **Not tested in 0.2.0:** LAN/other-player item use and swing, dedicated servers,
-  spear/brush/bundle in game, the attack layer with `attack: false`, first-person body,
+  spear and brush in game (their layers are unit-tested; the bundle's Generic layer was
+  captured in the development run, not in QA), the attack layer with `attack: false`,
+  first-person body,
   the CEM pack, sleeping/death/riptide poses, and other animation mods. The 0.1.x
   screenshots remain from 0.1.0/0.1.1; 0.2.0 evidence is in the repository's review
   records.
 
-### Status update (2026-12-21T16:25Z)
+### Status update (2026-12-21T16:48Z)
 
 0.2.0 is published: `main` moved to `087f3ff`, tag and release `v0.2.0` carry
 `sillymoves-0.2.0.hmod` (106,898 bytes, SHA-256 `449ee735…`). This PR body and the entry
 `mods/sillymoves.toml` now describe 0.2.0. Editing the body triggers the `stage` workflow;
-the `staging` release has room (about 621/900 files), so the new asset should be staged
+the `staging` release has room (about 623/900 files), so the new asset should be staged
 automatically. `check` must be approved by a maintainer after `stage` succeeds; its
 "Download its files" step reads the package from the project's release (`<id>-<version>`,
 i.e. the registry's own release after publishing) or from `staging` — for an unpublished

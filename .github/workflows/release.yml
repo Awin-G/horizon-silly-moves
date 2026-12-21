@@ -58,5 +58,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 && gh release upload "$TAG" "$ASSET" --clobber             || gh release create "$TAG" "$ASSET" --title "$TITLE" --notes-file CHANGELOG.md
+          set -euo pipefail
+          if [ "$GITHUB_REF_NAME" != "$TAG" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match manifest version $TAG"
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file CHANGELOG.md
+          else
+            gh release create "$TAG" "$ASSET" --title "$TITLE" --notes-file CHANGELOG.md
+          fi
           gh release view "$TAG" --json tagName,url,assets

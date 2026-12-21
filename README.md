@@ -357,14 +357,15 @@ category "Silly Moves"). There are no chat or server commands.
   `MobRender.death_time` / `living.death_time` drives it. The local player's synthetic
   model reported `death_time` as 0 while the death screen was up in 0.3.0, and vanilla's
   own 20-tick tip-over and red overlay remain the main death visual; the settle layer
-  has not been captured on a dying other player (needs a two-client game). Sleeping and
-  riptide-spin poses are still left to vanilla.
+  was observed on a dying other player in the 0.3.0 LAN test (without a vanilla-only
+  A/B control). Sleeping and riptide-spin poses are still left to vanilla.
 - **Untested areas.** Sleeping and riptide-spin poses are intentionally left to vanilla
   and were not captured; dedicated servers, non-player models (the pose layers only act
   on `player#main` / `player_slim#main`; `get_arm_pose` also fires for humanoid mobs and
-  is ignored for them), the item-use layer, on-ground-driven landing and the death layer
-  on another player, spear, the attack layer with `attack: false`, and other animation
-  mods were not tested; screenshots come from isolated test worlds on the local
+  is ignored for them), item use on another player beyond eating and blocking with a
+  shield, spear, the attack layer with `attack: false`, and other animation mods were not
+  tested; on-ground-driven landing and the death settle were observed over LAN in 0.3.0
+  (see the LAN section). Screenshots come from isolated test worlds on the local
   development build and the official 0.2.111 build.
 
 ## Verification (0.3.0)

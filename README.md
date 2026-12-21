@@ -400,9 +400,10 @@ review evidence in the workspace (`docs/review-all/round7/silly-dev/`), not here
   round-7 report rather than here.
 - **Official launcher 0.2.111, Nightly `c666da0`, isolated launcher home and game
   folder.** The 0.3.0 package was installed as a local `.hmod` and native-built by the
-  launcher (`native-c666da0-b19cfed9de8f` for the final 112,936 B package; an earlier
-  112,006 B smoke package differing only in this README built as
-  `native-c666da0-8b86b4fd1831`; prebuilt game / API-only path, no mixin); the launcher
+  launcher (`native-c666da0-b19cfed9de8f`, QA-verified on the 112,936 B package at
+  `7932e07`; the later release differs only in README/CHANGELOG, and an earlier 112,006 B
+  smoke package built as `native-c666da0-8b86b4fd1831`; prebuilt game / API-only path, no
+  mixin); the launcher
   listed `sillymoves 0.3.0 (native mod, from GitHub: Awin-G/horizon-silly-moves @
   WIP-dev)` for the local install. A pre-existing 0.2.0-format config (17 keys, no `death`) loaded and pressing
   `G` wrote back the 18-key file with `"death": true`, so old files keep working.

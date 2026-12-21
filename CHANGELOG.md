@@ -75,23 +75,32 @@ and a light death layer fades the ordinary layers out while `death_time` is posi
   (item-use layer and `state.using` again), walk, an 11-block fall with fall damage, low
   health, hurt and sneak. The local synthetic model reported `death_time` as 0 while the
   death screen was up, so the death layer was not captured on the local body.
-- Not run: a two-client LAN session (remote `on_ground` landing, snapshot expiry, the
-  death layer on a dying other player, remote item use/swing and its layers), spear,
-  and the attack layer isolated with `attack: false`.
+- **LAN verification (post-release, same code as this package)** — a two-client LAN
+  session (raw offline host/guest clients, official 0.2.111, `native-c666da0-b19cfed9de8f`)
+  observed from the host: remote `on_ground` jump and landing squash with decay, one
+  landing from a 5-block fall, no squash after the guest jumped and landed out of view
+  and the host turned back, remote item use (eating a golden apple, blocking with a
+  shield), remote sword swing, the death settle over a 20-tick death, respawn, and
+  idle/walk/run/sneak/hurt regressions; no panic. Not covered: remote bow/spyglass/goat
+  horn/spear, the 600-frame TTL and a reused entity id, a vanilla-only death control,
+  spear, and the attack layer isolated with `attack: false`. (The v0.3.0 tag README and
+  CHANGELOG predate this run; the results are recorded in the round-8 LAN report and
+  the registry entry.)
 
 ### Known issues and limits
 
 - Another player's `MobRender.on_ground` comes from move packets and can lag a jump or
   landing by about a ping; the fused rule and the continuous-observation requirement
-  keep that from producing a spurious or stuck squash, but remote landing behavior is
-  code- and unit-tested only, not seen in a two-client game.
+  keep that from producing a spurious or stuck squash. Remote landing was observed in
+  the 0.3.0 two-client LAN test (jump, 5-block fall, out-of-view gap); the 600-frame TTL
+  and a reused entity id were unit-tested only.
 - The death layer only runs where `death_time > 0` is reported (another player's synced
   state). The local synthetic model reported `death_time` as 0, so local death keeps
-  vanilla's tip-over and death screen; the settle pose on a dying other player has not
-  been captured.
+  vanilla's tip-over and death screen; the settle on a dying other player was observed
+  over LAN (without a vanilla-only control).
 - Other players still get no low-health or climbing poses, and sprinting is still
-  inferred from limb speed; remote item use/swing and the item-use/attack layers remain
-  uncaptured over LAN.
+  inferred from limb speed. Over LAN in 0.3.0, remote item use was exercised for eat and
+  shield, remote swing and the death settle; other uses were not.
 - `hook:use_animation` remains listed in `uses.json` (the mod does not implement it; the
   default is a no-op), as in 0.2.0.
 

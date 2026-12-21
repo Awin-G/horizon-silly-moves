@@ -52,7 +52,7 @@ reach, attack speed or any gameplay value, and sends nothing to servers.
 | Climb | yes | no (the climbing flag is local only) | On ladders, vines and scaffolding: body close to the wall, arms reaching high one after the other, knees bent alternately, gentle rise and fall. |
 | Elytra | yes | yes, when the gliding pose is active | Arms swept back and out like wings, legs together and back, slight body pitch, slow banking. |
 | Riding | yes | yes | Adds a light seat sway and, when the vanilla pose has not already lifted the legs (other players), raises the legs forward. On a horse the local base pose usually already puts the legs forward, so only the sway is added. |
-| Item use | yes | yes, from the frame's `get_arm_pose` reading (LAN not re-tested) | While an item is in use the arms stay with vanilla's use pose and the item's own `arm_pose` declaration; the mod adds an original layer on the head, torso, legs and root, chosen by the vanilla `UseAnimation`: eating (head down towards the hand, small chewing nod, relaxed stance), drinking (head and chest back, slow sway), blocking with a shield (low braced guard, shield-side foot forward, weight back), aiming with a bow / crossbow / trident / spear (braced stance, slight side lean and twist, level head, slow breathing), spyglass (head kept level and still, body leaning forward), goat horn (head up, chest lifted, torso leaning back), brush (bent forward, head down, slow scrubbing rhythm) and a light generic layer for a bundle, no use animation or an unknown one. One-handed uses add a very light out-and-back compensation on the free arm. The layer eases in over the first two ticks and is damped by riding, climbing, being airborne, low health and hurt. |
+| Item use | yes | yes, from the frame's `get_arm_pose` reading (LAN: eat and shield observed on another player in 0.3.0) | While an item is in use the arms stay with vanilla's use pose and the item's own `arm_pose` declaration; the mod adds an original layer on the head, torso, legs and root, chosen by the vanilla `UseAnimation`: eating (head down towards the hand, small chewing nod, relaxed stance), drinking (head and chest back, slow sway), blocking with a shield (low braced guard, shield-side foot forward, weight back), aiming with a bow / crossbow / trident / spear (braced stance, slight side lean and twist, level head, slow breathing), spyglass (head kept level and still, body leaning forward), goat horn (head up, chest lifted, torso leaning back), brush (bent forward, head down, slow scrubbing rhythm) and a light generic layer for a bundle, no use animation or an unknown one. One-handed uses add a very light out-and-back compensation on the free arm. The layer eases in over the first two ticks and is damped by riding, climbing, being airborne, low health and hurt. |
 | Attack swing | yes | yes, when `get_arm_pose` reports the swing | A light follow-through while a swing runs: the torso leans and twists into the blow, the head counter-turns to stay on target and the weight moves onto the swinging side's foot. The arm swing itself stays vanilla. Skipped while an item is in use. |
 | Death | when `death_time` > 0 is reported | when `death_time` > 0 is reported (other players' synced `MobRender.death_time`; the local synthetic model reported 0 in this version) | While a death runs (`death_time` ticks since death, 0 while alive), the ordinary layers fade out over the first three ticks and a light settle pose comes in over the next few: the head lolls to the main-arm side, the torso curls and twists, one knee draws up, the arms loosen. It sits on top of vanilla's own 20-tick tip-over and red dying overlay; `death: false` leaves the ordinary layers running instead. |
 | Head | yes | yes | Idle look-around and small head tilts; weaker while moving, and further reduced while sneaking, low on health, climbing or riding. |
@@ -109,10 +109,15 @@ in 0.2.0) with a host and a guest client (`lan open 0 commands`, guest
 0.2.0 added the remote item-use and swing observation path and 0.3.0 added the remote
 ground flag, death timer and snapshot expiry; all are covered by unit tests (the fused
 ground state, landing only across continuous observations, out-of-view reset, snapshot
-TTL, observation-only use/swing state, the death weights and settle pose). **Neither
-0.2.0 nor 0.3.0 has been run in a LAN session yet**: remote item use, remote swing, the
-new item-use layer, the on-ground-driven landing and the death layer on another player
-remain to be captured in a two-client test.
+TTL, observation-only use/swing state, the death weights and settle pose). **0.3.0 was
+run in a two-client LAN session** (raw offline host/guest clients, official 0.2.111,
+same code as the 0.3.0 release): the host observed the guest's remote `on_ground` jump
+and landing squash, one landing from a 5-block fall, no squash after the guest jumped
+and landed out of view, remote item use (eating a golden apple, blocking with a shield),
+remote sword swing, the death settle over a 20-tick death, respawn, and
+idle/walk/run/sneak/hurt regressions; no panic. Remote bow/spyglass/goat horn/spear, the
+600-frame TTL and a vanilla-only death control were not exercised. 0.2.0 itself was not
+re-run over LAN separately (its code is included in 0.3.0).
 
 ## Resource packs and the original Silly Moves pack
 
@@ -292,8 +297,9 @@ category "Silly Moves"). There are no chat or server commands.
   swimming, crawling and elytra keep their own poses with the arms left alone while an
   item is in use. A custom item with no use animation gets the generic layer. The 0.2.0
   layer was captured for eat, drink, block, bow, crossbow, trident, spyglass, goat horn and
-  bundle on the local player; spear uses the aiming layer but was not captured, and the
-  layer on another player has not been seen in a LAN session.
+  bundle on the local player; spear uses the aiming layer but was not captured. Over
+  LAN in 0.3.0 the item-use layer on another player was observed for eating a golden
+  apple and blocking with a shield; other uses were not exercised on another player.
 - **Attack follow-through only.** `is_swinging` is read through `get_arm_pose`, which is
   asked for non-empty hands only, so an empty-hand swing gets no layer; the layer itself is
   deliberately small (torso lean and twist, head counter-turn, weight shift) and the arm
@@ -317,14 +323,18 @@ category "Silly Moves"). There are no chat or server commands.
   transition is only acted on when the player was drawn in the immediately preceding
   frame: a player who reappears after being out of view starts a fresh airborne history
   with no landing squash, and snapshots not drawn for 600 frames are expired. Landing
-  detection for others is therefore code- and unit-tested only; it has not been seen in
-  a two-client game.
+  detection for others was observed in the 0.3.0 two-client LAN test (jump, a 5-block
+  fall, and an out-of-view gap of about a second); the 600-frame expiry itself and a
+  reused entity id were unit-tested only.
 - **LAN evidence gaps.** The 0.1.0 LAN evidence (development build) covers idle, walk,
   run, jump, fall, sneak, hurt, riding, crawling; other-player swim was not reached,
   remote elytra is confirmed only at the data level, and remote riding hides the legs
-  behind the horse. 0.2.0 and 0.3.0 did not re-run a LAN session: remote item-use/swing
-  observation, the remote ground fusion, the snapshot expiry, the death layer and the
-  use layer on another player are implemented and unit-tested only.
+  behind the horse. 0.3.0 re-ran a two-client LAN session (raw offline clients, official
+  0.2.111) and observed remote `on_ground` jump/landing, a 5-block fall landing, no
+  squash after an out-of-view gap, remote item use (eat, shield), remote swing, the
+  death settle over a 20-tick death, respawn and regressions. Not exercised over LAN:
+  remote bow/spyglass/goat horn/spear, remote swim/crawl/elytra/riding, the 600-frame
+  TTL, and low-health/climbing (still not readable for other players).
 - **Cape, ears and elytra do not follow body bob.** They are separate layers and are not
   part of the `player#main`/`player_slim#main` pose. With a cape the motion amplitude is
   small; vanilla capes are not shown by default.
@@ -406,13 +416,21 @@ review evidence in the workspace (`docs/review-all/round7/silly-dev/`), not here
   forward), and the landing sequence (the capture was taken just after touchdown, so the
   ~7-tick squash is already mostly decayed; the landing timer itself is covered by the
   existing unit test and unchanged this release).
-- **Not run in 0.3.0.** A two-client LAN session: the remote `on_ground` landing, the
-  snapshot expiry, the death layer on a dying other player (vanilla's tip-over plus the
-  settle pose), remote item use/swing and the item-use/attack layers on another player
-  are implemented and unit-tested only. Local death: the local synthetic model reported
-  `death_time` as 0 while the death screen was up, so the death layer could not be
-  captured on the local body; it targets players whose render state carries a positive
-  `death_time` (other players). Spear and `attack: false` remain uncaptured.
+- **Two-client LAN (0.3.0, same code as this release).** Raw offline host/guest clients
+  on official 0.2.111 (`native-c666da0-b19cfed9de8f`); the host observed the guest's
+  remote `on_ground` jump (arms spread at the apex), the landing squash and its decay
+  (back view head top +12–16 px, side +7–9 px), one landing from a 5-block fall, no
+  squash after the guest jumped and landed out of view and the host turned back (12
+  frames at standing baseline), remote item use for eating a golden apple and blocking
+  with a shield, remote sword swing (vanilla arm swing plus the light torso layer), the
+  death settle during a 20-tick death, respawn, and idle/walk/run/sneak/hurt regressions;
+  no panic, clean exit. Not covered over LAN: remote bow/spyglass/goat horn/spear,
+  remote swim/crawl/elytra/riding, the 600-frame TTL, a vanilla-only control for the
+  death settle, and low-health (unreadable for others). Local death: the local synthetic
+  model reported `death_time` as 0 while the death screen was up, so the death layer
+  could not be captured on the local body; it targets players whose render state carries
+  a positive `death_time` (other players). Spear and `attack: false` remain uncaptured
+  locally.
 - **0.2.0 (released `v0.2.0`, commit `087f3ff`).** Added configuration reload on world
   entry (verified in game: in-world edit not live, title round trip reloads, title edit
   loads, `item_use: false` and back) and the `get_arm_pose` observation (contract v2,

@@ -22,6 +22,14 @@ pub struct Config {
     pub head: bool,
     /// Hurt recoil (works for other players too, from their hurt timer).
     pub hurt: bool,
+    /// Item-use poses (eating, drinking, blocking, aiming, spyglass, horn,
+    /// brush and a generic layer) on the head, torso and legs while an item is
+    /// in use; the arms stay with the vanilla use pose. Works for other
+    /// players too, from the `get_arm_pose` use state.
+    pub item_use: bool,
+    /// Light torso and head follow-through while an attack or use swing is
+    /// running (`is_swinging`); the arms stay with the vanilla swing.
+    pub attack: bool,
     /// Swimming strokes and flutter kicks in water.
     pub swim: bool,
     /// Crawling (swim pose out of water).
@@ -52,6 +60,8 @@ impl Default for Config {
             low_health: true,
             head: true,
             hurt: true,
+            item_use: true,
+            attack: true,
             swim: true,
             crawl: true,
             climb: true,
@@ -295,6 +305,8 @@ impl Config {
             low_health: bool_field(trimmed, "low_health", d.low_health),
             head: bool_field(trimmed, "head", d.head),
             hurt: bool_field(trimmed, "hurt", d.hurt),
+            item_use: bool_field(trimmed, "item_use", d.item_use),
+            attack: bool_field(trimmed, "attack", d.attack),
             swim: bool_field(trimmed, "swim", d.swim),
             crawl: bool_field(trimmed, "crawl", d.crawl),
             climb: bool_field(trimmed, "climb", d.climb),
@@ -308,7 +320,7 @@ impl Config {
 
     pub fn to_json(self) -> String {
         format!(
-            "{{\n  \"enabled\": {},\n  \"idle\": {},\n  \"locomotion\": {},\n  \"airborne\": {},\n  \"sneak\": {},\n  \"low_health\": {},\n  \"head\": {},\n  \"hurt\": {},\n  \"swim\": {},\n  \"crawl\": {},\n  \"climb\": {},\n  \"elytra\": {},\n  \"riding\": {},\n  \"strength\": {:.2},\n  \"yield_to_cem\": {}\n}}\n",
+            "{{\n  \"enabled\": {},\n  \"idle\": {},\n  \"locomotion\": {},\n  \"airborne\": {},\n  \"sneak\": {},\n  \"low_health\": {},\n  \"head\": {},\n  \"hurt\": {},\n  \"item_use\": {},\n  \"attack\": {},\n  \"swim\": {},\n  \"crawl\": {},\n  \"climb\": {},\n  \"elytra\": {},\n  \"riding\": {},\n  \"strength\": {:.2},\n  \"yield_to_cem\": {}\n}}\n",
             self.enabled,
             self.idle,
             self.locomotion,
@@ -317,6 +329,8 @@ impl Config {
             self.low_health,
             self.head,
             self.hurt,
+            self.item_use,
+            self.attack,
             self.swim,
             self.crawl,
             self.climb,
@@ -339,6 +353,8 @@ mod tests {
             locomotion: false,
             strength: 1.45,
             hurt: false,
+            item_use: false,
+            attack: false,
             yield_to_cem: false,
             ..Config::default()
         };
@@ -354,6 +370,7 @@ mod tests {
         )
         .unwrap();
         assert!(old.hurt && old.swim && old.crawl && old.climb && old.elytra && old.riding);
+        assert!(old.item_use && old.attack);
         assert!(old.yield_to_cem);
         assert!(Config::from_json("not json").is_err());
         assert!(Config::from_json("[]").is_err());
@@ -369,5 +386,28 @@ mod tests {
         assert!(!nested.enabled);
         assert!(Config::from_json("{\"enabled\": true}").is_ok());
         assert!(Config::from_json("{}").is_ok());
+    }
+
+    #[test]
+    fn item_use_and_attack_switch_independently_and_default_on() {
+        let d = Config::default();
+        assert!(d.item_use && d.attack);
+        // A 0.1.x file has neither key: both stay on.
+        let old = Config::from_json(
+            "{\"enabled\": true, \"idle\": true, \"locomotion\": true, \"airborne\": true, \"sneak\": true, \"low_health\": true, \"head\": true, \"hurt\": true, \"swim\": true, \"crawl\": true, \"climb\": true, \"elytra\": true, \"riding\": true, \"strength\": 1.00, \"yield_to_cem\": true}",
+        )
+        .unwrap();
+        assert!(old.item_use && old.attack);
+        // Each key can be switched off on its own, and unknown keys still pass.
+        let item_off = Config::from_json("{\"item_use\": false, \"note\": {\"x\": 1}}").unwrap();
+        assert!(!item_off.item_use && item_off.attack && item_off.enabled);
+        let attack_off = Config::from_json("{\"attack\": false}").unwrap();
+        assert!(attack_off.item_use && !attack_off.attack);
+        // Full round trip keeps them, and the written file carries both keys.
+        let text = Config::default().to_json();
+        assert!(text.contains("\"item_use\": true"));
+        assert!(text.contains("\"attack\": true"));
+        let back = Config::from_json(&text).unwrap();
+        assert_eq!(back, Config::default());
     }
 }

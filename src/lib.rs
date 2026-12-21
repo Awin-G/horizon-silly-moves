@@ -1,12 +1,14 @@
 //! Silly Moves (Horizon native) — a self-designed third-person player animation
 //! set in the spirit of Silly Moves: idle breathing and sway, walk/run arm swing,
 //! stride and body bounce, jump/fall/landing, sneak, low health, hurt, swim,
-//! crawl, climb, elytra and riding, plus small head motions.
+//! crawl, climb, elytra and riding, item-use poses, swing follow-through and
+//! small head motions.
 //!
-//! It is a clean-room implementation for Horizon's `living_model_posed` hook and
-//! contains no assets, models or animation data from the All-Rights-Reserved
-//! Silly Moves pack. See `README.md` and `NOTICE` for the upstream, the CEM
-//! findings and the limits.
+//! It is a clean-room implementation for Horizon's `living_model_posed` hook,
+//! with item-use and swing state observed through `get_arm_pose` (never
+//! replacing the arm pose), and contains no assets, models or animation data
+//! from the All-Rights-Reserved Silly Moves pack. See `README.md` and `NOTICE`
+//! for the upstream, the CEM findings and the limits.
 
 mod anim;
 pub mod cem_state;
@@ -14,8 +16,8 @@ mod config;
 mod state;
 
 use mod_api::{
-    ClientHost, ClientTickPreEvent, Flow, Hooks, KeyRegistration, LoopContext, Registrar,
-    RegistrationContext, RenderFramePreEvent, RenderPlayerPreEvent,
+    ArmPose, ClientHost, ClientTickPreEvent, Flow, GetArmPoseEvent, Hooks, KeyRegistration,
+    LoopContext, Registrar, RegistrationContext, RenderFramePreEvent, RenderPlayerPreEvent,
 };
 
 #[derive(Default)]
@@ -39,9 +41,26 @@ impl Hooks for SillyMoves {
         state::frame(host, event.elapsed);
     }
 
+    /// Runs during each frame's humanoid arm extraction, once per non-empty
+    /// hand, for the local player, other players and humanoid mobs. It only
+    /// observes the state (use hand, use ticks, use animation, swing flag and
+    /// handedness); returning `None` leaves the arm pose to vanilla and to the
+    /// item's own `arm_pose` declaration. The observed state feeds the
+    /// item-use and swing layers in `living_model_posed`, including for other
+    /// players, whose use state was previously unreadable.
+    fn get_arm_pose(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut GetArmPoseEvent<'_>,
+    ) -> Option<ArmPose> {
+        state::observe_arm(event);
+        None
+    }
+
     /// Once per visible player, before its model is posed: refreshes the
     /// per-player snapshot (hurt timer and, for other players, velocity,
-    /// passenger state and inferred sprint/airborne).
+    /// passenger state, inferred sprint/airborne and this frame's item-use and
+    /// swing observation).
     fn render_player_pre(
         &self,
         host: &dyn ClientHost,
@@ -75,6 +94,8 @@ impl Hooks for SillyMoves {
             return;
         }
         let st = st.unwrap_or_default();
+        let obs = state::arm_observation(event.entity.id);
+        let use_in = state::use_inputs(&st, is_local, obs);
         let input = anim::Input {
             age: event.entity.age,
             walk_pos: living.walk_animation_pos,
@@ -86,7 +107,12 @@ impl Hooks for SillyMoves {
             sprinting: st.sprinting,
             health_frac: if is_local { st.health_frac } else { 1.0 },
             velocity_y: st.velocity_y,
-            using_item: if is_local { st.using_item } else { false },
+            using_item: use_in.using_item,
+            use_animation: use_in.use_animation,
+            use_ticks: use_in.use_ticks,
+            use_hand: use_in.use_hand,
+            main_arm_left: use_in.main_arm_left,
+            swinging: use_in.swinging,
             land: st.land,
             hurt: st.hurt,
             riding: st.riding,

@@ -1,6 +1,6 @@
 id = "sillymoves"
 name = "Silly Moves"
-version = "0.1.1"
+version = "0.2.0"
 description = "Unofficial clean-room rewrite: self-designed third-person player animations for Horizon (idle breathing, walk/run arm swing, jump/fall/land, sneak, low health, hurt, swim, crawl, climb, elytra, riding, head motions). No assets or code from the original resource pack."
 authors = ["Awin-G"]
 license = "MIT"

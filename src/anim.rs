@@ -17,12 +17,23 @@
 //!
 //! The state machine picks one of: idle, walk, run, sneak (idle/walk),
 //! airborne (jump, fall, landing), swim, crawl, elytra, climb, ride, and
-//! layers hurt and low health over the grounded poses. Weights come from the
-//! per-player state snapshot (`state.rs`): `walk_animation_speed`, on-ground,
-//! sprinting, vertical velocity, health (local), hurt timer, riding and
-//! climbing.
+//! layers hurt, low health, item use and swing follow-through over the
+//! grounded poses. Weights come from the per-player state snapshot
+//! (`state.rs`): `walk_animation_speed`, on-ground, sprinting, vertical
+//! velocity, health (local), hurt timer, riding, climbing, and the item-use
+//! and swing state observed through `get_arm_pose` for the local player and
+//! for other players.
+//!
+//! The item-use layer is original maths like the rest: it never touches the
+//! arm holding the used item (vanilla's use pose and the item's own arm_pose
+//! stay in charge) and only adds head, torso, leg and root motion plus, in
+//! one-handed uses, a very light compensation on the free arm. Each use family
+//! (eating, drinking, blocking, aiming a bow/crossbow/trident/spear, looking
+//! through a spyglass, playing a horn, brushing, and a generic layer for a
+//! missing or unknown animation) is a deterministic function of the model age
+//! and the use ticks.
 
-use mod_api::{FrameModelPoseEdit, PartPose, Pose};
+use mod_api::{FrameModelPoseEdit, Hand, PartPose, Pose, UseAnimation};
 
 use crate::config::Config;
 
@@ -47,7 +58,21 @@ pub struct Input {
     pub health_frac: f32,
     /// Vertical velocity, blocks a tick (positive up).
     pub velocity_y: f32,
+    /// Whether an item is in use (local player: host `local_item_use`; other
+    /// players: this frame's `get_arm_pose` observation).
     pub using_item: bool,
+    /// Use animation of the item in use; `UseAnimation::None` when unknown,
+    /// which falls back to the generic item-use layer.
+    pub use_animation: UseAnimation,
+    /// Ticks the item has been in use (0 when not using); the layer eases in
+    /// over the first two ticks.
+    pub use_ticks: i32,
+    /// Hand holding the item in use (`None` when not using or unknown).
+    pub use_hand: Option<Hand>,
+    /// Whether the main arm is the left arm (handedness of the use stance).
+    pub main_arm_left: bool,
+    /// Whether an attack/use swing is running (`LivingEntity.isSwinging`).
+    pub swinging: bool,
     /// 0..1 landing squash, 0 when not landing.
     pub land: f32,
     /// 0..1 hurt flinch weight, 0 when not hurt.
@@ -163,6 +188,378 @@ fn finish(model: &mut FrameModelPoseEdit, orig: Parts, p: Parts, strength: f32) 
     }
     Parts::from_list(out).write(model);
     true
+}
+
+/// Item-use families: each gets its own original layer of head, torso and leg
+/// motion while the arm holding the item stays with vanilla's use pose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UseFamily {
+    /// Eating: head down with a small chewing rhythm.
+    Eat,
+    /// Drinking: head back and chest up with a slow sway.
+    Drink,
+    /// Blocking with a shield: a low, braced guard with the shield-side foot
+    /// forward.
+    Block,
+    /// Aiming or holding out a weapon (bow, crossbow, trident, spear): a
+    /// braced stance with a slight side lean and steady breathing.
+    Aim,
+    /// Looking through a spyglass: head kept level and still, body leaning
+    /// forward.
+    Spyglass,
+    /// Playing a goat horn: head up and torso leaning back.
+    TootHorn,
+    /// Brushing: leaning forward, head down, a slow scrubbing rhythm.
+    Brush,
+    /// No use animation (or a bundle/unknown one): a light generic
+    /// "concentrating on an item" layer.
+    Generic,
+}
+
+/// The family an item's use animation belongs to.
+pub fn use_family(animation: UseAnimation) -> UseFamily {
+    match animation {
+        UseAnimation::Eat => UseFamily::Eat,
+        UseAnimation::Drink => UseFamily::Drink,
+        UseAnimation::Block => UseFamily::Block,
+        UseAnimation::Bow
+        | UseAnimation::Crossbow
+        | UseAnimation::Trident
+        | UseAnimation::Spear => UseFamily::Aim,
+        UseAnimation::Spyglass => UseFamily::Spyglass,
+        UseAnimation::TootHorn => UseFamily::TootHorn,
+        UseAnimation::Brush => UseFamily::Brush,
+        UseAnimation::None | UseAnimation::Bundle => UseFamily::Generic,
+    }
+}
+
+/// Which side the arm using the item is on: `+1` for the right arm, `-1` for
+/// the left one. `use_hand` is the hand holding the item; when no hand is
+/// known the main arm is assumed.
+pub fn use_arm_side(main_arm_left: bool, use_hand: Option<Hand>) -> f32 {
+    let use_right = match use_hand {
+        Some(Hand::Off) => main_arm_left,
+        Some(Hand::Main) | None => !main_arm_left,
+    };
+    if use_right { 1.0 } else { -1.0 }
+}
+
+/// Whether the arm that is *not* holding the used item is the right arm.
+pub fn free_arm_is_right(main_arm_left: bool, use_hand: Option<Hand>) -> bool {
+    use_arm_side(main_arm_left, use_hand) < 0.0
+}
+
+/// Weights of the item-use layer: `(upper, lower)`. `upper` scales the head,
+/// torso, root pitch and free-arm compensation; `lower` scales the legs and
+/// root stance. The layer eases in over the first two ticks of a use and gives
+/// way to the states that own the body: riding and climbing for the legs,
+/// being airborne for both, and low health and hurt recoil for the upper body.
+#[allow(clippy::too_many_arguments)]
+pub fn use_weights(
+    using_item: bool,
+    item_use: bool,
+    use_ticks: i32,
+    ride: f32,
+    climb: f32,
+    airborne: f32,
+    low: f32,
+    hurt: f32,
+) -> (f32, f32) {
+    if !using_item || !item_use {
+        return (0.0, 0.0);
+    }
+    let ride = ride.clamp(0.0, 1.0);
+    let climb = climb.clamp(0.0, 1.0);
+    let airborne = airborne.clamp(0.0, 1.0);
+    let low = low.clamp(0.0, 1.0);
+    let hurt = hurt.clamp(0.0, 1.0);
+    let ramp = smoothstep(0.0, 2.0, use_ticks as f32);
+    let lower = ramp * (1.0 - 0.85 * ride) * (1.0 - 0.70 * climb) * (1.0 - 0.45 * airborne);
+    let upper = ramp * (1.0 - 0.35 * airborne) * (1.0 - 0.45 * low) * (1.0 - 0.40 * hurt);
+    (upper, lower)
+}
+
+/// Weights of the swing follow-through: `(upper, lower)`. A swing is a short
+/// action, so it stays at full strength while it runs; it is skipped while an
+/// item is in use (the item-use layer owns the pose then) and is damped where
+/// the body is owned by riding, climbing, being airborne, low health or hurt.
+#[allow(clippy::too_many_arguments)]
+pub fn swing_weights(
+    swinging: bool,
+    attack: bool,
+    using_item: bool,
+    ride: f32,
+    climb: f32,
+    airborne: f32,
+    low: f32,
+    hurt: f32,
+) -> (f32, f32) {
+    if !swinging || !attack || using_item {
+        return (0.0, 0.0);
+    }
+    let ride = ride.clamp(0.0, 1.0);
+    let climb = climb.clamp(0.0, 1.0);
+    let airborne = airborne.clamp(0.0, 1.0);
+    let low = low.clamp(0.0, 1.0);
+    let hurt = hurt.clamp(0.0, 1.0);
+    let lower = (1.0 - 0.85 * ride) * (1.0 - 0.70 * climb) * (1.0 - 0.35 * airborne);
+    let upper = lower * (1.0 - 0.40 * low) * (1.0 - 0.40 * hurt);
+    (upper, lower)
+}
+
+/// Deltas of one item-use or swing layer on top of the vanilla pose, in
+/// radians and texels (`+y` is down, `+x_rot` pitches a trunk/head forward and
+/// swings a hanging limb backward).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct UsePose {
+    head_pitch: f32,
+    head_yaw: f32,
+    head_roll: f32,
+    head_drop: f32,
+    body_pitch: f32,
+    body_yaw: f32,
+    body_roll: f32,
+    body_drop: f32,
+    right_leg_pitch: f32,
+    left_leg_pitch: f32,
+    right_leg_roll: f32,
+    left_leg_roll: f32,
+    root_pitch: f32,
+    root_roll: f32,
+    root_shift: f32,
+    free_arm_pitch: f32,
+    free_arm_out: f32,
+}
+
+/// The item-use layer's deltas for a family at model age `t` (ticks), with
+/// `side` `+1` when the arm holding the item is the right arm and `-1` when it
+/// is the left one. Every rhythm is a sine of the age, so the layer is
+/// deterministic frame to frame. The two-handed uses (`Aim`, `Block`) leave the
+/// free arm alone; the one-handed ones only give it a very light out-and-back
+/// balance.
+fn use_pose(family: UseFamily, t: f32, side: f32) -> UsePose {
+    let mut d = UsePose::default();
+    match family {
+        UseFamily::Eat => {
+            let chew = (t * 0.50).sin();
+            // Head down towards the hand, with a small chewing nod; a slight
+            // turn towards the hand and a relaxed, slightly lowered stance.
+            d.head_pitch = 0.16 + 0.035 * chew;
+            d.head_yaw = 0.05 * side;
+            d.head_roll = 0.035 * side;
+            d.head_drop = 0.20 + 0.10 * chew;
+            d.body_pitch = 0.055;
+            d.body_yaw = 0.02 * side;
+            d.body_drop = 0.22 + 0.06 * chew;
+            d.right_leg_pitch = 0.045 * side;
+            d.left_leg_pitch = -0.045 * side;
+            d.right_leg_roll = 0.035;
+            d.left_leg_roll = -0.035;
+            d.root_shift = -0.03 * side;
+            d.free_arm_out = 0.06;
+            d.free_arm_pitch = 0.02;
+        }
+        UseFamily::Drink => {
+            let gulp = (t * 0.42).sin();
+            let sway = (t * 0.16 + 0.3).sin();
+            // Head and chest back, a slow sway back and forth, weight on the
+            // back foot.
+            d.head_pitch = -0.16 - 0.03 * gulp;
+            d.head_yaw = 0.04 * side;
+            d.head_roll = -0.015 * sway;
+            d.head_drop = -0.12 + 0.05 * gulp;
+            d.body_pitch = -0.065 - 0.015 * gulp;
+            d.body_yaw = 0.02 * side;
+            d.body_roll = 0.018 * sway;
+            d.body_drop = -0.10 + 0.04 * gulp;
+            d.right_leg_pitch = 0.04 * side;
+            d.left_leg_pitch = -0.04 * side;
+            d.right_leg_roll = 0.035;
+            d.left_leg_roll = -0.035;
+            d.root_shift = 0.04 * side;
+            d.root_roll = 0.012 * sway;
+            d.free_arm_out = 0.07;
+            d.free_arm_pitch = -0.02;
+        }
+        UseFamily::Block => {
+            let breath = (t * 0.15 + 0.5).sin();
+            // A low guard: shoulders and head sink, the torso braces slightly
+            // forward and turns the shield side forward, the shield-side foot
+            // steps ahead and the weight sits on the back foot.
+            d.head_pitch = 0.05;
+            d.head_yaw = 0.03 * side;
+            d.head_drop = 0.55 + 0.04 * breath;
+            d.body_pitch = 0.10 + 0.012 * breath;
+            d.body_yaw = -0.04 * side;
+            d.body_roll = 0.02 * side;
+            d.body_drop = 0.65 + 0.05 * breath;
+            d.right_leg_pitch = -0.11 * side;
+            d.left_leg_pitch = 0.11 * side;
+            d.right_leg_roll = 0.055;
+            d.left_leg_roll = -0.055;
+            d.root_shift = -0.07 * side;
+            d.root_pitch = 0.01;
+        }
+        UseFamily::Aim => {
+            let breath = (t * 0.12).sin();
+            let breath2 = (t * 0.12 + 0.7).sin();
+            // A braced stance: the bow-side (off) foot forward, weight on the
+            // back foot, a slight lean and twist towards the using arm, the
+            // head counter-tilted to stay level, and slow breathing.
+            d.head_pitch = 0.012 * breath2;
+            d.head_yaw = -0.02 * side;
+            d.head_roll = -0.03 * side;
+            d.head_drop = 0.28 + 0.03 * breath;
+            d.body_pitch = 0.05 + 0.012 * breath;
+            d.body_yaw = 0.035 * side;
+            d.body_roll = 0.045 * side;
+            d.body_drop = 0.34 + 0.04 * breath;
+            d.right_leg_pitch = 0.085 * side;
+            d.left_leg_pitch = -0.085 * side;
+            d.right_leg_roll = 0.05;
+            d.left_leg_roll = -0.05;
+            d.root_shift = 0.06 * side;
+            d.root_roll = 0.02 * side;
+        }
+        UseFamily::Spyglass => {
+            let breath = (t * 0.11 + 0.4).sin();
+            // The arm and the lens follow the head, so the head stays level
+            // (only a breath of drift); the body leans forward into the view.
+            d.head_pitch = 0.004 * breath;
+            d.head_drop = 0.12 + 0.03 * breath;
+            d.body_pitch = 0.07 + 0.008 * breath;
+            d.body_yaw = 0.015 * side;
+            d.body_drop = 0.15 + 0.04 * breath;
+            d.right_leg_pitch = 0.05 * side;
+            d.left_leg_pitch = -0.05 * side;
+            d.right_leg_roll = 0.04;
+            d.left_leg_roll = -0.04;
+            d.root_shift = -0.03 * side;
+            d.free_arm_out = 0.05;
+            d.free_arm_pitch = -0.02;
+        }
+        UseFamily::TootHorn => {
+            let swell = (t * 0.16 + 0.2).sin();
+            let sway = (t * 0.14).sin();
+            // Head up and back, chest lifted, torso leaning back with the
+            // swell of the horn; weight on the back foot.
+            d.head_pitch = -0.16 - 0.02 * swell;
+            d.head_yaw = 0.02 * side;
+            d.head_drop = -0.16 + 0.05 * swell;
+            d.body_pitch = -0.07 - 0.015 * swell;
+            d.body_yaw = 0.015 * side;
+            d.body_roll = 0.012 * sway;
+            d.body_drop = -0.16 + 0.04 * swell;
+            d.right_leg_pitch = 0.04 * side;
+            d.left_leg_pitch = -0.04 * side;
+            d.right_leg_roll = 0.05;
+            d.left_leg_roll = -0.05;
+            d.root_shift = 0.05 * side;
+            d.root_pitch = -0.015;
+            d.root_roll = 0.008 * sway;
+            d.free_arm_out = 0.06;
+            d.free_arm_pitch = 0.01;
+        }
+        UseFamily::Brush => {
+            let stroke = (t * 0.40).sin();
+            // Bent over the work: torso forward, head down, and a slow
+            // scrubbing stroke through the torso, head and weight.
+            d.head_pitch = 0.16 + 0.025 * stroke;
+            d.head_yaw = 0.03 * side * stroke;
+            d.head_drop = 0.30 + 0.06 * stroke;
+            d.body_pitch = 0.14 + 0.02 * stroke;
+            d.body_yaw = 0.04 * side * stroke;
+            d.body_roll = 0.02 * side;
+            d.body_drop = 0.34 + 0.05 * stroke;
+            d.right_leg_pitch = 0.06 * side;
+            d.left_leg_pitch = -0.06 * side;
+            d.right_leg_roll = 0.045;
+            d.left_leg_roll = -0.045;
+            d.root_shift = (-0.04 + 0.03 * stroke) * side;
+            d.free_arm_out = 0.06;
+            d.free_arm_pitch = -0.04;
+        }
+        UseFamily::Generic => {
+            let breath = (t * 0.13 + 0.6).sin();
+            // A light "using something" layer for no/unknown use animation:
+            // slight forward lean and sink, a small turn towards the hand and
+            // a calm breath.
+            d.head_pitch = 0.035 + 0.008 * breath;
+            d.head_yaw = 0.02 * side;
+            d.head_drop = 0.15 + 0.04 * breath;
+            d.body_pitch = 0.055 + 0.012 * breath;
+            d.body_yaw = 0.015 * side;
+            d.body_drop = 0.16 + 0.04 * breath;
+            d.right_leg_pitch = 0.04 * side;
+            d.left_leg_pitch = -0.04 * side;
+            d.right_leg_roll = 0.035;
+            d.left_leg_roll = -0.035;
+            d.root_shift = -0.03 * side;
+            d.free_arm_out = 0.05;
+            d.free_arm_pitch = 0.02;
+        }
+    }
+    d
+}
+
+/// The swing follow-through: a light torso lean and twist into the blow, the
+/// head counter-turning to stay on target, the weight shifting onto the
+/// swinging side's foot. Much lighter than the item-use layer on purpose; the
+/// arm swing itself stays with the vanilla swing.
+fn attack_pose(t: f32, side: f32) -> UsePose {
+    let focus = (t * 0.75).sin();
+    UsePose {
+        head_pitch: -0.020 - 0.008 * focus,
+        head_yaw: -0.035 * side,
+        head_roll: -0.015 * side,
+        head_drop: 0.08 + 0.03 * focus,
+        body_pitch: 0.045 + 0.010 * focus,
+        body_yaw: 0.045 * side,
+        body_roll: 0.018 * side,
+        body_drop: 0.10 + 0.04 * focus,
+        right_leg_pitch: -0.045 * side,
+        left_leg_pitch: 0.045 * side,
+        right_leg_roll: 0.025,
+        left_leg_roll: -0.025,
+        root_shift: 0.07 * side,
+        root_roll: 0.015 * side,
+        ..UsePose::default()
+    }
+}
+
+/// Applies a layer's deltas. `upper` scales the head, torso, root pitch and
+/// free arm; `lower` scales the legs and root stance. The arm holding the item
+/// (and, for two-handed uses, both arms) is never touched.
+fn apply_use_pose(p: &mut Parts, d: &UsePose, upper: f32, lower: f32, free_right: bool) {
+    p.head.x_rot += d.head_pitch * upper;
+    p.head.y_rot += d.head_yaw * upper;
+    p.head.z_rot += d.head_roll * upper;
+    p.head.y += d.head_drop * upper;
+    p.body.x_rot += d.body_pitch * upper;
+    p.body.y_rot += d.body_yaw * upper;
+    p.body.z_rot += d.body_roll * upper;
+    p.body.y += d.body_drop * upper;
+    p.root.x_rot += d.root_pitch * upper;
+    p.right_leg.x_rot += d.right_leg_pitch * lower;
+    p.left_leg.x_rot += d.left_leg_pitch * lower;
+    p.right_leg.z_rot += d.right_leg_roll * lower;
+    p.left_leg.z_rot += d.left_leg_roll * lower;
+    p.root.z_rot += d.root_roll * lower;
+    p.root.x += d.root_shift * lower;
+    // The free arm never holds the used item: a very light out-and-back
+    // balance only. `+z_rot` moves the right arm outward and the left arm
+    // inward, so the left arm's outward compensation has the other sign.
+    let free = if free_right {
+        &mut p.right_arm
+    } else {
+        &mut p.left_arm
+    };
+    free.x_rot += d.free_arm_pitch * upper;
+    free.z_rot += if free_right {
+        d.free_arm_out * upper
+    } else {
+        -d.free_arm_out * upper
+    };
 }
 
 /// Whether `layer` is a player body model this mod animates.
@@ -314,6 +711,36 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
         0.0
     };
 
+    // ---- item-use and swing layer weights -----------------------------------
+    // The item-use layer adds head, torso and leg motion while the arm holding
+    // the item keeps vanilla's use pose; a swing gets a much lighter
+    // follow-through. Both are computed from the state weights above so they
+    // mix with low health, hurt, airborne, locomotion, riding and climbing.
+    let use_family = use_family(input.use_animation);
+    let (use_upper, use_lower) = use_weights(
+        input.using_item,
+        cfg.item_use,
+        input.use_ticks,
+        ride,
+        climb,
+        airborne,
+        low,
+        hurt,
+    );
+    let use_side = use_arm_side(input.main_arm_left, input.use_hand);
+    let free_right = free_arm_is_right(input.main_arm_left, input.use_hand);
+    let (swing_upper, swing_lower) = swing_weights(
+        input.swinging,
+        cfg.attack,
+        input.using_item,
+        ride,
+        climb,
+        airborne,
+        low,
+        hurt,
+    );
+    let swing_side = if input.main_arm_left { -1.0 } else { 1.0 };
+
     // ---- idle: breathing, weight shift, arms hanging a little out ----------
     if cfg.idle {
         let iw = (1.0 - 0.65 * moving)
@@ -347,11 +774,20 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
 
     // ---- head: idle look-around, small tilts; still and subtle while moving --
     if cfg.head {
+        // While an item is in use the head looks around less: the item-use
+        // layer owns the head, and the vanilla arm poses of the bow, spyglass
+        // and horn follow the head, so a steady head keeps the hand aligned.
+        let head_calm = match use_family {
+            UseFamily::Spyglass => 1.0,
+            UseFamily::Aim | UseFamily::Drink | UseFamily::TootHorn => 0.85,
+            _ => 0.70,
+        };
         let hw = (0.35 + 0.65 * (1.0 - moving0))
             * (1.0 - 0.45 * sneak)
             * (1.0 - 0.5 * low)
             * (1.0 - 0.80 * climb)
-            * (1.0 - 0.5 * ride);
+            * (1.0 - 0.5 * ride)
+            * (1.0 - head_calm * use_upper);
         p.head.y_rot += (0.10 * (t * 0.052).sin() + 0.035 * (t * 0.16 + 0.7).sin()) * hw;
         p.head.x_rot += (0.045 * (t * 0.075 + 0.4).sin() + 0.02 * (t * 0.19).sin()) * hw;
         p.head.z_rot += 0.05 * (t * 0.048 + 1.2).sin() * hw;
@@ -589,5 +1025,341 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
         p.left_leg.x_rot -= 0.08 * h;
     }
 
+    // ---- item use: eat / drink / block / aim / spyglass / horn / brush ------
+    // The arms stay with vanilla's use pose (and the item's own arm_pose
+    // declaration); this layer adds the body language: head, torso, a small
+    // stance on the legs and, for one-handed uses, a very light compensation
+    // on the free arm.
+    if use_upper > 0.0 || use_lower > 0.0 {
+        let pose = use_pose(use_family, t, use_side);
+        apply_use_pose(&mut p, &pose, use_upper, use_lower, free_right);
+    }
+
+    // ---- swing: light torso and head follow-through --------------------------
+    // The arm swing and the base model's swing answer stay vanilla; only the
+    // torso leans into the blow and the head keeps its focus.
+    if swing_upper > 0.0 || swing_lower > 0.0 {
+        let pose = attack_pose(t, swing_side);
+        apply_use_pose(&mut p, &pose, swing_upper, swing_lower, true);
+    }
+
     finish(model, orig, p, cfg.strength)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zero_pose() -> PartPose {
+        PartPose::offset_and_rotation(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+
+    fn zero_parts() -> Parts {
+        Parts {
+            root: zero_pose(),
+            head: zero_pose(),
+            body: zero_pose(),
+            right_arm: zero_pose(),
+            left_arm: zero_pose(),
+            right_leg: zero_pose(),
+            left_leg: zero_pose(),
+        }
+    }
+
+    #[test]
+    fn every_use_animation_has_its_family() {
+        use UseAnimation::*;
+        let cases = [
+            (None, UseFamily::Generic),
+            (Eat, UseFamily::Eat),
+            (Drink, UseFamily::Drink),
+            (Block, UseFamily::Block),
+            (Bow, UseFamily::Aim),
+            (Crossbow, UseFamily::Aim),
+            (Trident, UseFamily::Aim),
+            (Spear, UseFamily::Aim),
+            (Spyglass, UseFamily::Spyglass),
+            (TootHorn, UseFamily::TootHorn),
+            (Brush, UseFamily::Brush),
+            (Bundle, UseFamily::Generic),
+        ];
+        for (animation, family) in cases {
+            assert_eq!(use_family(animation), family, "{animation:?}");
+        }
+    }
+
+    #[test]
+    fn the_using_arm_side_and_the_free_arm_follow_handedness() {
+        // Right-handed: main arm is right, off arm is left.
+        assert_eq!(use_arm_side(false, Some(Hand::Main)), 1.0);
+        assert!(!free_arm_is_right(false, Some(Hand::Main)));
+        assert_eq!(use_arm_side(false, Some(Hand::Off)), -1.0);
+        assert!(free_arm_is_right(false, Some(Hand::Off)));
+        // Unknown hand: the main arm is assumed.
+        assert_eq!(use_arm_side(false, None), 1.0);
+        assert!(!free_arm_is_right(false, None));
+        // Left-handed: main arm is left, off arm is right.
+        assert_eq!(use_arm_side(true, Some(Hand::Main)), -1.0);
+        assert!(free_arm_is_right(true, Some(Hand::Main)));
+        assert_eq!(use_arm_side(true, Some(Hand::Off)), 1.0);
+        assert!(!free_arm_is_right(true, Some(Hand::Off)));
+        assert_eq!(use_arm_side(true, None), -1.0);
+        assert!(free_arm_is_right(true, None));
+    }
+
+    #[test]
+    fn use_weights_ramp_in_then_mix_with_the_body_states() {
+        // Off when the config switch is off, when not using or at tick zero.
+        assert_eq!(
+            use_weights(false, true, 5, 0.0, 0.0, 0.0, 0.0, 0.0),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            use_weights(true, false, 5, 0.0, 0.0, 0.0, 0.0, 0.0),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            use_weights(true, true, 0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            use_weights(true, true, -3, 0.0, 0.0, 0.0, 0.0, 0.0),
+            (0.0, 0.0)
+        );
+        // Eases in over the first two ticks and then stays at full strength.
+        let (u1, l1) = use_weights(true, true, 1, 0.0, 0.0, 0.0, 0.0, 0.0);
+        assert!((u1 - 0.5).abs() < 1e-6 && (l1 - 0.5).abs() < 1e-6);
+        for ticks in [2, 3, 10, 72000] {
+            assert_eq!(
+                use_weights(true, true, ticks, 0.0, 0.0, 0.0, 0.0, 0.0),
+                (1.0, 1.0)
+            );
+        }
+        // Riding and climbing hold the legs back, not the upper body.
+        let (u, l) = use_weights(true, true, 9, 1.0, 0.0, 0.0, 0.0, 0.0);
+        assert_eq!(u, 1.0);
+        assert!((l - 0.15).abs() < 1e-6);
+        let (u, l) = use_weights(true, true, 9, 0.0, 1.0, 0.0, 0.0, 0.0);
+        assert_eq!(u, 1.0);
+        assert!((l - 0.30).abs() < 1e-6);
+        // Low health and hurt damp the upper body only.
+        let (u, l) = use_weights(true, true, 9, 0.0, 0.0, 0.0, 1.0, 0.0);
+        assert!((u - 0.55).abs() < 1e-6 && l == 1.0);
+        let (u, l) = use_weights(true, true, 9, 0.0, 0.0, 0.0, 0.0, 1.0);
+        assert!((u - 0.60).abs() < 1e-6 && l == 1.0);
+        // Being airborne damps both, the upper body less.
+        let (u, l) = use_weights(true, true, 9, 0.0, 0.0, 1.0, 0.0, 0.0);
+        assert!((u - 0.65).abs() < 1e-6 && (l - 0.55).abs() < 1e-6);
+        // All combined stays inside 0..1.
+        let (u, l) = use_weights(true, true, 9, 0.7, 0.4, 0.5, 0.8, 0.3);
+        assert!((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&l));
+        assert!(u > 0.0 && l > 0.0);
+    }
+
+    #[test]
+    fn swing_weights_skip_while_using_and_mix_with_the_body_states() {
+        assert_eq!(
+            swing_weights(false, true, false, 0.0, 0.0, 0.0, 0.0, 0.0),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            swing_weights(true, false, false, 0.0, 0.0, 0.0, 0.0, 0.0),
+            (0.0, 0.0)
+        );
+        // An item in use owns the pose: no swing layer on top of it.
+        assert_eq!(
+            swing_weights(true, true, true, 0.0, 0.0, 0.0, 0.0, 0.0),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            swing_weights(true, true, false, 0.0, 0.0, 0.0, 0.0, 0.0),
+            (1.0, 1.0)
+        );
+        let (u, l) = swing_weights(true, true, false, 1.0, 0.0, 0.0, 0.0, 0.0);
+        assert!((u - 0.15).abs() < 1e-6 && (l - 0.15).abs() < 1e-6);
+        let (u, l) = swing_weights(true, true, false, 0.0, 0.0, 0.0, 1.0, 1.0);
+        assert!((u - 0.36).abs() < 1e-6 && l == 1.0);
+    }
+
+    #[test]
+    fn item_use_poses_are_deterministic_and_shaped_by_family() {
+        use UseFamily::*;
+        let families = [Eat, Drink, Block, Aim, Spyglass, TootHorn, Brush, Generic];
+        for f in families {
+            assert_eq!(use_pose(f, 13.7, 1.0), use_pose(f, 13.7, 1.0), "{f:?}");
+            // The stance mirrors with the using arm: the two legs swap roles.
+            let r = use_pose(f, 13.7, 1.0);
+            let l = use_pose(f, 13.7, -1.0);
+            assert!(
+                (r.right_leg_pitch + l.right_leg_pitch).abs() < 1e-6,
+                "{f:?}"
+            );
+            assert!((r.left_leg_pitch + l.left_leg_pitch).abs() < 1e-6, "{f:?}");
+            assert!((r.body_yaw + l.body_yaw).abs() < 1e-6, "{f:?}");
+            // Legs are spread in every stance.
+            assert!(r.right_leg_roll > 0.0 && r.left_leg_roll < 0.0, "{f:?}");
+        }
+
+        // Eat: head down with a chewing rhythm that moves the head over time.
+        let a = use_pose(Eat, 0.0, 1.0);
+        let b = use_pose(Eat, std::f32::consts::PI, 1.0);
+        assert!(a.head_pitch > 0.1 && a.body_pitch > 0.0 && a.head_drop > 0.0);
+        assert!((a.head_drop - b.head_drop).abs() > 0.1);
+        assert!((a.head_pitch - b.head_pitch).abs() > 0.03);
+        // The chewing rhythm stays a rhythm: same age, same pose.
+        assert_eq!(a, use_pose(Eat, 0.0, 1.0));
+
+        // Drink: head and chest back, a sway that stays gentle.
+        let d = use_pose(Drink, 5.0, 1.0);
+        assert!(d.head_pitch < -0.1 && d.body_pitch < -0.05 && d.body_drop < 0.0);
+        assert!(d.body_roll.abs() < 0.05);
+
+        // Block: a low braced guard with the shield-side foot forward and the
+        // free (weapon) arm left alone.
+        let b = use_pose(Block, 7.0, 1.0);
+        assert!(b.body_drop > 0.5 && b.head_drop > 0.4);
+        assert!(b.right_leg_pitch < 0.0 && b.left_leg_pitch > 0.0);
+        assert_eq!(b.free_arm_out, 0.0);
+        assert_eq!(b.free_arm_pitch, 0.0);
+
+        // Aim: side lean toward the using arm, head counter-tilted, the bow
+        // side (off arm) foot forward, no arm compensation, slow breathing.
+        let a = use_pose(Aim, 0.0, 1.0);
+        let a2 = use_pose(Aim, 13.0, 1.0);
+        assert!(a.body_roll > 0.0 && a.head_roll < 0.0 && a.body_yaw > 0.0);
+        assert!(a.right_leg_pitch > 0.0 && a.left_leg_pitch < 0.0);
+        assert_eq!(a.free_arm_out, 0.0);
+        assert_eq!(a.free_arm_pitch, 0.0);
+        assert!((a.body_drop - a2.body_drop).abs() > 1e-4);
+
+        // Spyglass: the head stays level (no yaw or roll, a breath of pitch),
+        // the body leans forward.
+        let s = use_pose(Spyglass, 3.0, 1.0);
+        assert!(s.head_yaw.abs() < 1e-6 && s.head_roll.abs() < 1e-6);
+        assert!(s.head_pitch.abs() <= 0.005);
+        assert!(s.body_pitch > 0.05 && s.body_drop > 0.0);
+        assert!(s.free_arm_out > 0.0);
+
+        // TootHorn: head up, chest lifted, torso leaning back.
+        let h = use_pose(TootHorn, 4.0, 1.0);
+        assert!(h.head_pitch < -0.1 && h.body_pitch < -0.05);
+        assert!(h.body_drop < 0.0 && h.head_drop < 0.0);
+        assert!(h.root_pitch < 0.0);
+
+        // Brush: bent forward with head down and a stroke that moves the torso.
+        let b = use_pose(Brush, 2.0, 1.0);
+        // A quarter cycle later the stroke (sin(0.40 * t)) is at its opposite end.
+        let b2 = use_pose(Brush, 3.0 * std::f32::consts::FRAC_PI_2 / 0.40, 1.0);
+        assert!(b.head_pitch > 0.1 && b.body_pitch > 0.1 && b.body_drop > 0.2);
+        assert!((b.body_yaw - b2.body_yaw).abs() > 0.05);
+        assert!((b.root_shift - b2.root_shift).abs() > 0.04);
+
+        // Generic: light and non-zero, never dramatic.
+        let g = use_pose(Generic, 6.0, 1.0);
+        assert!(g.body_pitch > 0.0 && g.body_pitch < 0.1);
+        assert!(g.head_pitch > 0.0 && g.head_pitch < 0.1);
+        assert!(g.body_drop > 0.0 && g.body_drop < 0.3);
+        assert!(g.free_arm_out > 0.0);
+    }
+
+    #[test]
+    fn the_use_layer_never_touches_the_arm_holding_the_item() {
+        // Right-handed main-hand use: the free arm is the left one.
+        let mut p = zero_parts();
+        let pose = use_pose(UseFamily::Eat, 10.0, 1.0);
+        apply_use_pose(
+            &mut p,
+            &pose,
+            1.0,
+            1.0,
+            free_arm_is_right(false, Some(Hand::Main)),
+        );
+        assert_eq!(p.right_arm.x_rot, 0.0);
+        assert_eq!(p.right_arm.y_rot, 0.0);
+        assert_eq!(p.right_arm.z_rot, 0.0);
+        assert_eq!(p.right_arm.x, 0.0);
+        assert!(p.left_arm.x_rot != 0.0);
+        assert!(p.left_arm.z_rot < 0.0);
+        // The head, torso and legs did move.
+        assert!(p.head.x_rot > 0.0 && p.body.x_rot > 0.0);
+        assert!(p.right_leg.z_rot > 0.0 && p.left_leg.z_rot < 0.0);
+
+        // Left-handed main-hand use: the free arm is the right one.
+        let mut p = zero_parts();
+        apply_use_pose(
+            &mut p,
+            &pose,
+            1.0,
+            1.0,
+            free_arm_is_right(true, Some(Hand::Main)),
+        );
+        assert_eq!(p.left_arm.x_rot, 0.0);
+        assert_eq!(p.left_arm.z_rot, 0.0);
+        assert!(p.right_arm.x_rot != 0.0 && p.right_arm.z_rot > 0.0);
+
+        // Two-handed uses (aiming, blocking) leave both arms untouched.
+        for (family, hand) in [
+            (UseFamily::Aim, Some(Hand::Main)),
+            (UseFamily::Aim, Some(Hand::Off)),
+            (UseFamily::Block, Some(Hand::Off)),
+        ] {
+            let mut p = zero_parts();
+            let pose = use_pose(family, 8.0, use_arm_side(false, hand));
+            apply_use_pose(&mut p, &pose, 1.0, 1.0, free_arm_is_right(false, hand));
+            assert_eq!(p.right_arm.x_rot, 0.0, "{family:?} {hand:?}");
+            assert_eq!(p.right_arm.z_rot, 0.0, "{family:?} {hand:?}");
+            assert_eq!(p.left_arm.x_rot, 0.0, "{family:?} {hand:?}");
+            assert_eq!(p.left_arm.z_rot, 0.0, "{family:?} {hand:?}");
+        }
+    }
+
+    #[test]
+    fn the_use_layer_scales_upper_and_lower_parts_separately() {
+        let pose = use_pose(UseFamily::Eat, 9.0, 1.0);
+        // Upper body only: legs and root stance stay at the vanilla pose.
+        let mut p = zero_parts();
+        apply_use_pose(&mut p, &pose, 1.0, 0.0, false);
+        assert!(p.head.x_rot > 0.0 && p.body.x_rot > 0.0);
+        assert_eq!(p.right_leg.x_rot, 0.0);
+        assert_eq!(p.left_leg.x_rot, 0.0);
+        assert_eq!(p.right_leg.z_rot, 0.0);
+        assert_eq!(p.root.x, 0.0);
+        // Legs only: head and torso stay at the vanilla pose.
+        let mut p = zero_parts();
+        apply_use_pose(&mut p, &pose, 0.0, 1.0, false);
+        assert_eq!(p.head.x_rot, 0.0);
+        assert_eq!(p.body.x_rot, 0.0);
+        assert_eq!(p.body.y, 0.0);
+        assert!(p.right_leg.z_rot > 0.0 && p.left_leg.z_rot < 0.0);
+        // Half weight is exactly half the delta.
+        let mut half = zero_parts();
+        apply_use_pose(&mut half, &pose, 0.5, 0.5, false);
+        let mut full = zero_parts();
+        apply_use_pose(&mut full, &pose, 1.0, 1.0, false);
+        assert!((full.head.x_rot * 0.5 - half.head.x_rot).abs() < 1e-6);
+        assert!((full.right_leg.z_rot * 0.5 - half.right_leg.z_rot).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_swing_layer_is_light_and_follows_the_main_arm_side() {
+        let a = attack_pose(4.0, 1.0);
+        assert_eq!(a, attack_pose(4.0, 1.0));
+        // Much lighter than the item-use layer.
+        assert!(a.body_pitch > 0.0 && a.body_pitch < 0.08);
+        assert!(a.head_pitch < 0.0 && a.head_pitch > -0.05);
+        assert!(a.body_drop > 0.0 && a.body_drop < 0.2);
+        // Torso twists toward the swinging arm; the head counter-turns.
+        assert!(a.body_yaw > 0.0 && a.head_yaw < 0.0);
+        let b = attack_pose(4.0, -1.0);
+        assert!((a.body_yaw + b.body_yaw).abs() < 1e-6);
+        assert!((a.head_yaw + b.head_yaw).abs() < 1e-6);
+        // The swinging-side foot is forward, and no arm is compensated.
+        assert!(a.right_leg_pitch < 0.0 && a.left_leg_pitch > 0.0);
+        assert_eq!(a.free_arm_out, 0.0);
+        assert_eq!(a.free_arm_pitch, 0.0);
+        // At zero weight nothing would be applied at all.
+        let mut p = zero_parts();
+        apply_use_pose(&mut p, &a, 0.0, 0.0, true);
+        assert!(p.list().iter().all(|pose| *pose == zero_pose()));
+    }
 }

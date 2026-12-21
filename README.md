@@ -51,8 +51,8 @@ layers for standing in water, and **low-health sneak and crawl** variants.
 | Hurt | yes | yes | Short recoil over the hurt timer (up to 4 ticks): torso and head back, arms up, a step apart; the arms stay out of the way while an item is in use. |
 | Swim | yes | yes, when the swimming pose is active | Alternating arm strokes and flutter kicks, body roll and pitch, head up; arms stay put while an item is in use. |
 | Crawl | yes | yes, when the swimming pose is active out of water | Wriggling crawl, arms reaching hand over hand, legs alternating, head up. |
-| Wading | yes | yes (synced in-water flag + fused ground state; not LAN-tested) | In water with the feet on the ground: heavier, slower high steps, the body sunk a little and leaning forward, the arms held out for balance, a slow water bob and sway. The wade layer supplies its own steps, so the ordinary walk/run swing is reduced. |
-| Floating | yes | yes (synced in-water flag + fused ground state; not LAN-tested) | In water off the ground, not in the swim pose: slow sculling arms, treading legs, a gentle bob and sway, the body tipped a little back with the head up. Walking layers are off. |
+| Wading | yes | yes (synced in-water flag + fused ground state; observed over LAN in 0.4.0) | In water with the feet on the ground: heavier, slower high steps, the body sunk a little and leaning forward, the arms held out for balance, a slow water bob and sway. The wade layer supplies its own steps, so the ordinary walk/run swing is reduced. |
+| Floating | yes | yes (synced in-water flag + fused ground state; observed over LAN in 0.4.0) | In water off the ground, not in the swim pose: slow sculling arms, treading legs, a gentle bob and sway, the body tipped a little back with the head up. Walking layers are off. |
 | Climb | yes | no (the climbing flag is local only) | On ladders, vines and scaffolding: body close to the wall, arms reaching high one after the other, knees bent alternately, gentle rise and fall. |
 | Elytra | yes | yes, when the gliding pose is active | Arms swept back and out like wings, legs together and back, slight body pitch, slow banking. |
 | Riding | yes | yes | Adds a light seat sway and, when the vanilla pose has not already lifted the legs (other players), raises the legs forward. On a horse the local base pose usually already puts the legs forward, so only the sway is added. |
@@ -111,7 +111,7 @@ API exposes it unevenly:
 So the table above marks low health (including its sneak/crawl variants) and climbing as
 local-only, while a sprint is recognised from the limb speed itself. Wading and floating
 are selected from another player's synced in-water flag and their fused ground state;
-just like their jump/fall/landing, they were not exercised in a two-client LAN session.
+both were observed over LAN in 0.4.0 (see the LAN verification below).
 The first-person body is local-only by nature: `render_first_person_body` is asked only
 for this window's own player in plain first person. Item use and swing for others come from
 `get_arm_pose` (0.2.0); the per-frame observation table is cleared at the start of every
@@ -152,6 +152,22 @@ remote sword swing, the death settle over a 20-tick death, respawn, and
 idle/walk/run/sneak/hurt regressions; no panic. Remote bow/spyglass/goat horn/spear, the
 600-frame TTL and a vanilla-only death control were not exercised. 0.2.0 itself was not
 re-run over LAN separately (its code is included in 0.3.0).
+
+**0.4.0 was also run in a two-client LAN session** (raw offline host/guest clients,
+official 0.2.111, the 124,924 B package / `native-c666da0-a9980f8ba378`): the host
+observed the guest's remote **wading** (1-deep pool: arms out for balance, body sunk and
+leaning, high steps, slower than dry walking; also standing on the deep-water bottom),
+remote **floating** (deep pool, off the bottom: sculling arms, treading legs, body tipped
+back, bob), remote **swimming** (sprint + eyes submerged: horizontal body, stroke arms,
+flutter legs — the existing swim branch, not overridden by floating), remote jump and
+one landing squash (head top +11–12 px, decaying in 1–2 frames), remote item use (eating
+a golden apple), and wading while using an item (the balance arms give way; no clipping);
+no panic. Remote low-health variants stay local-only; remote bow/spyglass/goat horn/spear,
+the 600-frame TTL, and 0.4.0's remote death/swing/out-of-view cases were not re-run in
+this session (the 0.3.0 LAN run covers the shared paths). One P3 observation: at the bob
+apex of treading water (holding space) the feet briefly clear the water top, the engine
+reports `in_water: false`, and the floating layer drops to idle for that instant; the
+local and remote paths have the same semantics, and it was not changed in 0.4.0.
 
 ## Resource packs and the original Silly Moves pack
 
@@ -379,9 +395,14 @@ category "Silly Moves"). There are no chat or server commands.
   squash after an out-of-view gap, remote item use (eat, shield), remote swing, the
   death settle over a 20-tick death, respawn and regressions. Not exercised over LAN:
   remote bow/spyglass/goat horn/spear, remote swim/crawl/elytra/riding, the 600-frame
-  TTL, and low-health/climbing (still not readable for other players). 0.4.0 did not
-  re-run a LAN session: remote wading/floating and the item-use/attack layers on another
-  player rest on unit tests and the 0.3.0 LAN run; the first-person body is local-only.
+  TTL, and low-health/climbing (still not readable for other players). 0.4.0 re-ran a
+  two-client LAN session (raw offline clients, official 0.2.111): remote wading (shallow
+  pool and deep bottom), floating (off the bottom, treading), swimming, a jump with one
+  landing squash, remote item use (golden apple) and wading while using were observed.
+  Not exercised in 0.4.0: remote low-health variants (local-only), bow/spyglass/goat
+  horn/spear, the 600-frame TTL, and remote death/swing/out-of-view (shared 0.3.0 paths).
+  See the P3 note on the floating bob apex in Limitations. The first-person body is
+  local-only.
 - **Cape, ears and elytra do not follow body bob.** They are separate layers and are not
   part of the `player#main`/`player_slim#main` pose. With a cape the motion amplitude is
   small; vanilla capes are not shown by default.
@@ -556,10 +577,22 @@ logs live with the round-9 review evidence in the workspace
   issues were found. Two P4 wording issues (the legs/feet and "whole body" description
   above, and the native build id source) were corrected in this documentation commit; one
   single unreproduced spyglass observation (O-1) is recorded under Limitations.
-- **Not run in 0.4.0.** A two-client LAN session (remote wading/floating and the earlier
-  remote items), the first-person body with Holdfast or another first-person body mod,
-  spear/brush/bundle captures and the `attack: false` A/B (optional items left for a later
-  round), and a clean sleeping frame without the chat overlay. Local death still keeps
+- **Two-client LAN (0.4.0, same code as this package).** Raw offline host/guest clients on
+  official 0.2.111 (`native-c666da0-a9980f8ba378`); the host observed the guest's remote
+  wading (1-deep pool: balance arms, sunk/leaning body, high steps, slower than dry;
+  also standing on the deep bottom), floating (deep pool off the bottom: sculling arms,
+  treading legs, tipped back, bob), swimming (sprint + eyes submerged: horizontal stroke
+  — the existing swim branch), a jump with one landing squash (head top +11–12 px, 1–2
+  frame decay), remote item use (golden apple) and wading while using (balance arms give
+  way); no panic, clean quit. P3: at the bob apex of treading water the feet can briefly
+  clear the water top → `in_water: false` → the floating layer drops to idle for an
+  instant (same semantics locally and remotely; not changed in 0.4.0). Not exercised in
+  0.4.0: remote low-health variants (local-only), remote bow/spyglass/goat horn/spear,
+  the 600-frame TTL, remote death/swing/out-of-view (shared 0.3.0 paths). The QA/LAN runs
+  used the 124,924 B package here.
+- **Not run in 0.4.0.** The first-person body with Holdfast or another first-person body
+  mod, spear/brush/bundle captures and the `attack: false` A/B (optional items left for a
+  later round), and a clean sleeping frame without the chat overlay. Local death still keeps
   vanilla (the local synthetic model reports `death_time` 0 and the engine skips the body
   and pose paths while dead).
 - **0.3.0 (released `v0.3.0`).** Remote `MobRender.on_ground` fused with velocity, landing

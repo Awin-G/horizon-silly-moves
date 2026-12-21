@@ -108,9 +108,21 @@ low-health sneak and crawl variants, and corrects the README's upstream 0.5.1 sc
   package built `b3236231c210`; a native id is derived from the package, so the release
   package builds its own id, recorded in the round-9 QA report and release notes). One
   single unreproduced spyglass observation (O-1) is recorded below.
-- Not run: a two-client LAN session (remote wading/floating and earlier remote items),
-  the first-person body with Holdfast or another body mod, spear/brush/bundle captures and
-  the `attack: false` A/B, a clean sleeping frame without the chat overlay.
+- **LAN verification (post-release, same code as this package)** — a two-client LAN
+  session (raw offline host/guest clients, official 0.2.111, `native-c666da0-a9980f8ba378`)
+  observed from the host: remote wading (1-deep pool and deep bottom: balance arms, sunk
+  and leaning, high steps, slower), remote floating (deep pool off the bottom: sculling
+  arms, treading legs, tipped back, bob), remote swimming (sprint + eyes submerged,
+  horizontal — existing swim branch), a jump with one landing squash, remote item use
+  (golden apple) and wading while using; no panic. P3: at the bob apex of treading water
+  the feet can briefly clear the water top → `in_water: false` → the floating layer drops
+  to idle for an instant (same locally and remotely; not changed in 0.4.0). Not exercised
+  in 0.4.0: remote low-health variants, remote bow/spyglass/goat horn/spear, the 600-frame
+  TTL, remote death/swing/out-of-view (shared 0.3.0 paths). (The v0.4.0 tag README and
+  CHANGELOG predate this run; the results are recorded in the round-10 LAN report and the
+  registry entry.)
+- Not run: the first-person body with Holdfast or another body mod, spear/brush/bundle
+  captures and the `attack: false` A/B, a clean sleeping frame without the chat overlay.
 
 ### Known issues and limits
 
@@ -132,7 +144,9 @@ low-health sneak and crawl variants, and corrects the README's upstream 0.5.1 sc
 - Wading is `in_water && on_ground`, so standing on the bottom of deep water gets the
   wading layer; floating needs leaving the bottom without starting the sprint swim pose.
   Other players' on-ground flag can lag by a ping, which can briefly pick the wrong water
-  layer; remote wading/floating are not LAN-tested.
+  layer. Remote wading/floating were observed over LAN in 0.4.0 (with a P3: at the bob
+  apex of treading water the feet can briefly clear the water top, `in_water` turns
+  false, and the floating layer drops to idle for an instant; local and remote alike).
 - Low-health sneak/crawl variants need the local health fraction and stay local-only.
 
 ## 0.3.0 — 2026-12-22

@@ -10,7 +10,7 @@ character and for the other players you can see.
 | | |
 |---|---|
 | Mod id | `sillymoves` |
-| Version | `0.1.0` |
+| Version | `0.1.1` |
 | Horizon | 26.3, native API 0.2; pinned to `c666da0ce8ba97d5542e9d321d40f9df10455e29` (Mixins pin `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`) |
 | Side | client only |
 | Licence | MIT (original code and animation math) |
@@ -150,9 +150,11 @@ directory.
 
 File: `<game dir>/config/sillymoves.txt` (JSON). The mod name is the file name on
 purpose: Horizon only lets a mod read its own configuration files. Missing files, missing
-keys and unreadable text fall back to defaults the first time you enter a world; the mod
-logs why a file was ignored. The file is read once per game session, so edit it, then
-rejoin or restart. Pressing `G` toggles `enabled` and writes the file immediately.
+keys, unreadable text and malformed JSON fall back to defaults the first time you enter a
+world; the mod writes a diagnostic to standard error when one is available. The file is
+read once per game process, so edit it and then restart the game — leaving the world and
+rejoining does not reload it. Pressing `G` toggles `enabled` and writes the file
+immediately.
 
 ```json
 {
@@ -254,13 +256,23 @@ category "Silly Moves"). There are no chat or server commands.
   Horizon's CEM runtime but its state machine stays at its defaults; `yield_to_cem` has no
   effect. See the section above.
 - **Configuration is file-only.** There is no settings screen; only the master switch
-  has a key. Per-group switches require editing the file and rejoining/restarting.
+  has a key. Per-group switches require editing the file and restarting the game.
 - **Untested areas.** Sleeping, death and riptide-spin poses are intentionally left to
   vanilla and were not captured; dedicated servers, non-player models and other
   animation mods were not tested; screenshots come from isolated test worlds on the
   local development build and the official 0.2.111 build.
 
-## Verification (0.1.0)
+## Verification (0.1.1)
+
+**Version note.** 0.1.1 is the registry-submitted build. Compared with the 0.1.0
+pre-release it fixes the landing squash staying active while standing on the ground (the
+timer was reset every grounded frame; it now starts only when arriving from the air and
+decays over about 7 ticks), makes a truncated or otherwise malformed config file fall
+back to defaults instead of being partly applied, corrects the copyright holder in
+`LICENSE` to Awin-G (removing an early internal project name), tidies source comments
+and fixes the config wording (`restart`, not `rejoin`). The package size and SHA-256
+differ from 0.1.0 because `LICENSE` and the sources are embedded in the `.hmod`; the
+0.1.0 screenshots and verification below still show the same animation set.
 
 - **Package and checker.** `cargo horizon-mod build` builds
   `target/horizon-mod/sillymoves.hmod`; the official `cargo-horizon-mod` at Horizon

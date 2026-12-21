@@ -8,7 +8,7 @@
 //! API-only build therefore always reports "no CEM model shaping the local
 //! player": the self-designed animations always drive the player, and the
 //! `yield_to_cem` setting is kept for configuration compatibility but has no
-//! effect. The bridge lives on the `mixins/cem-bridge` branch / `ROADMAP.md`.
+//! effect. The development-only bridge is not part of this release; see `README.md`.
 
 /// Always false in the API-only build: the CEM state bridge is not compiled in.
 pub fn player_model_present() -> bool {

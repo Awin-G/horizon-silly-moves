@@ -16,7 +16,7 @@
 //!   hurt timer. Other players' health, `using_item` and climbing are not
 //!   readable on a client (`living_health` resolves only the local player and
 //!   tracked mobs hold no usable health; `PlayerMotion` is the local body), so
-//!   those states stay local-only. See `ROADMAP.md`.
+//!   those states stay local-only. See `README.md` for the details.
 //!
 //! Both hooks fire before the player's model is posed, so `living_model_posed`
 //! looks the snapshot up by the entity id it reports (`minecraft:player#main`
@@ -166,6 +166,24 @@ pub fn toggle_enabled(host: &dyn ClientHost) -> bool {
     enabled
 }
 
+/// Steps the local player's landing-squash timer. A landing is the first
+/// grounded frame after an airborne one and starts the 7-tick decay. Every
+/// other frame — steady ground or still in the air — only decays it, so a
+/// standing player is never held in a landing squash.
+fn advance_landing(
+    land_ticks: &mut f32,
+    dt_ticks: f32,
+    on_ground: bool,
+    was_airborne: bool,
+    valid: bool,
+) {
+    if on_ground && was_airborne && valid {
+        *land_ticks = 7.0;
+    } else {
+        *land_ticks = (*land_ticks - dt_ticks).max(0.0);
+    }
+}
+
 /// Runs once per frame before the world is drawn: refreshes the local player
 /// snapshot and steps the landing timer.
 pub fn frame(host: &mut dyn ClientHost, elapsed: Duration) {
@@ -206,12 +224,9 @@ pub fn frame(host: &mut dyn ClientHost, elapsed: Duration) {
             id,
             ..PlayerState::default()
         });
-        if on_ground && !st.was_airborne && st.valid {
-            // A landing starts a short squash.
-            st.land_ticks = 7.0;
-        } else {
-            st.land_ticks = (st.land_ticks - dt_ticks).max(0.0);
-        }
+        let was_airborne = st.was_airborne;
+        let valid = st.valid;
+        advance_landing(&mut st.land_ticks, dt_ticks, on_ground, was_airborne, valid);
         st.valid = true;
         st.id = id;
         st.is_local = true;
@@ -295,5 +310,50 @@ pub fn tick(host: &mut dyn ClientHost) {
             "Silly Moves: animations OFF"
         };
         let _ = host.chat_line(mod_api::Text::literal(text));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn squash(ticks: f32) -> f32 {
+        (ticks / 7.0).powi(2)
+    }
+
+    #[test]
+    fn landing_starts_only_between_air_and_ground() {
+        // Standing still never starts nor refreshes the squash.
+        let mut t = 0.0;
+        for _ in 0..10 {
+            advance_landing(&mut t, 1.0, true, false, true);
+            assert_eq!(t, 0.0);
+        }
+        // Airborne frames do not start it either.
+        for _ in 0..10 {
+            advance_landing(&mut t, 1.0, false, true, true);
+            assert_eq!(t, 0.0);
+        }
+        // Arriving on the ground starts a full squash...
+        advance_landing(&mut t, 1.0, true, true, true);
+        assert_eq!(t, 7.0);
+        assert_eq!(squash(t), 1.0);
+        // ...which decays over the following seven grounded ticks.
+        for expected in [6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.0] {
+            advance_landing(&mut t, 1.0, true, false, true);
+            assert_eq!(t, expected);
+        }
+        // A discontinuous dt (e.g. a lag spike) clamps at zero.
+        let mut t = 2.0;
+        advance_landing(&mut t, 5.0, true, false, true);
+        assert_eq!(t, 0.0);
+        // The first valid frame of a player never counts as a landing.
+        let mut t = 7.0;
+        advance_landing(&mut t, 1.0, true, true, false);
+        assert_eq!(t, 6.0);
+        // A second landing restarts the squash.
+        let mut t = 1.0;
+        advance_landing(&mut t, 1.0, true, true, true);
+        assert_eq!(t, 7.0);
     }
 }

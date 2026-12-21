@@ -5,7 +5,7 @@
 //!
 //! It is a clean-room implementation for Horizon's `living_model_posed` hook and
 //! contains no assets, models or animation data from the All-Rights-Reserved
-//! Silly Moves pack. See `README.md` and `ROADMAP.md` for the upstream, the CEM
+//! Silly Moves pack. See `README.md` and `NOTICE` for the upstream, the CEM
 //! findings and the limits.
 
 mod anim;

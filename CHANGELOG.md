@@ -4,6 +4,37 @@ All notable changes to **Silly Moves** (`sillymoves`) are recorded here. The for
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the
 mod's own `0.x` numbering.
 
+## 0.1.1 — 2026-12-21
+
+Registry-submitted build: one animation fix, config robustness and licence/reference
+clean-ups.
+
+### Fixed
+
+- **Landing squash while standing.** The local player's landing timer was reset on every
+  grounded frame, so the landing squash stayed applied during idle, walking, sneaking
+  and riding. It now starts only on the first grounded frame after being airborne and
+  decays over about 7 ticks, as documented and as the other-player path already did.
+- **Malformed config files.** A truncated or otherwise invalid JSON object (for example
+  `{"enabled": false,`) was partly applied by the key scanner. The reader now validates
+  the whole JSON object first and falls back to defaults when it is invalid; unknown
+  keys and nested values in a valid object are still accepted.
+- **Configuration wording.** The README now says the file is read once per game process
+  and needs a game restart; leaving to the title screen and rejoining does not reload
+  it. Diagnostics for ignored files are described as standard error (the official
+  launcher does not surface them in its logs).
+- `LICENSE`: the copyright holder is now `Awin-G`; an early internal project name and
+  local path were removed. `NOTICE`, the README, the package manifest and the registry
+  entry all name Awin-G as the author.
+- Source comments no longer point at development-only branches or files that are not in
+  this repository.
+- Registry material refers to the `NOTICE` file by its actual name.
+
+The package is rebuilt because `LICENSE`, the sources and the README are embedded in the
+`.hmod`; its size and SHA-256 differ from the 0.1.0 pre-release. The 0.1.0 tag and
+release remain for history; 0.1.1 replaces it in the registry pull request before
+publication.
+
 ## 0.1.0 — 2026-12-21
 
 First public release: a clean-room, API-only native mod for Horizon 26.3 that animates

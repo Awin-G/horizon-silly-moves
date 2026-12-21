@@ -91,13 +91,199 @@ fn float_field(text: &str, key: &str, default: f32) -> f32 {
     v[..end].parse::<f32>().unwrap_or(default)
 }
 
+fn skip_ws(b: &[u8], at: &mut usize) {
+    while *at < b.len() && matches!(b[*at], b' ' | b'\t' | b'\n' | b'\r') {
+        *at += 1;
+    }
+}
+
+fn json_string(b: &[u8], at: &mut usize) -> bool {
+    // `*at` is on the opening quote.
+    *at += 1;
+    while *at < b.len() {
+        match b[*at] {
+            b'"' => {
+                *at += 1;
+                return true;
+            }
+            b'\\' => {
+                *at += 1;
+                let Some(&esc) = b.get(*at) else {
+                    return false;
+                };
+                match esc {
+                    b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => *at += 1,
+                    b'u' => {
+                        if *at + 4 >= b.len() {
+                            return false;
+                        }
+                        if !b[*at + 1..=*at + 4].iter().all(u8::is_ascii_hexdigit) {
+                            return false;
+                        }
+                        *at += 5;
+                    }
+                    _ => return false,
+                }
+            }
+            0x00..=0x1f => return false,
+            _ => *at += 1,
+        }
+    }
+    false
+}
+
+fn json_number(b: &[u8], at: &mut usize) -> bool {
+    // `*at` is on `-` or a digit.
+    if b[*at] == b'-' {
+        *at += 1;
+    }
+    match b.get(*at) {
+        Some(b'0') => *at += 1,
+        Some(b'1'..=b'9') => {
+            *at += 1;
+            while matches!(b.get(*at), Some(b'0'..=b'9')) {
+                *at += 1;
+            }
+        }
+        _ => return false,
+    }
+    if b.get(*at) == Some(&b'.') {
+        *at += 1;
+        let start = *at;
+        while matches!(b.get(*at), Some(b'0'..=b'9')) {
+            *at += 1;
+        }
+        if *at == start {
+            return false;
+        }
+    }
+    if matches!(b.get(*at), Some(b'e' | b'E')) {
+        *at += 1;
+        if matches!(b.get(*at), Some(b'+' | b'-')) {
+            *at += 1;
+        }
+        let start = *at;
+        while matches!(b.get(*at), Some(b'0'..=b'9')) {
+            *at += 1;
+        }
+        if *at == start {
+            return false;
+        }
+    }
+    true
+}
+
+fn json_literal(b: &[u8], at: &mut usize, literal: &[u8]) -> bool {
+    if b.get(*at..).is_some_and(|rest| rest.starts_with(literal)) {
+        *at += literal.len();
+        true
+    } else {
+        false
+    }
+}
+
+fn json_value(b: &[u8], at: &mut usize, depth: u8) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    match b.get(*at) {
+        Some(b'{') => json_object(b, at, depth),
+        Some(b'[') => json_array(b, at, depth),
+        Some(b'"') => json_string(b, at),
+        Some(b't') => json_literal(b, at, b"true"),
+        Some(b'f') => json_literal(b, at, b"false"),
+        Some(b'n') => json_literal(b, at, b"null"),
+        Some(b'-') | Some(b'0'..=b'9') => json_number(b, at),
+        _ => false,
+    }
+}
+
+fn json_object(b: &[u8], at: &mut usize, depth: u8) -> bool {
+    if depth >= 64 || b.get(*at) != Some(&b'{') {
+        return false;
+    }
+    *at += 1;
+    skip_ws(b, at);
+    if b.get(*at) == Some(&b'}') {
+        *at += 1;
+        return true;
+    }
+    loop {
+        skip_ws(b, at);
+        if b.get(*at) != Some(&b'"') || !json_string(b, at) {
+            return false;
+        }
+        skip_ws(b, at);
+        if b.get(*at) != Some(&b':') {
+            return false;
+        }
+        *at += 1;
+        skip_ws(b, at);
+        if !json_value(b, at, depth + 1) {
+            return false;
+        }
+        skip_ws(b, at);
+        match b.get(*at) {
+            Some(b',') => *at += 1,
+            Some(b'}') => {
+                *at += 1;
+                return true;
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn json_array(b: &[u8], at: &mut usize, depth: u8) -> bool {
+    if depth >= 64 || b.get(*at) != Some(&b'[') {
+        return false;
+    }
+    *at += 1;
+    skip_ws(b, at);
+    if b.get(*at) == Some(&b']') {
+        *at += 1;
+        return true;
+    }
+    loop {
+        skip_ws(b, at);
+        if !json_value(b, at, depth + 1) {
+            return false;
+        }
+        skip_ws(b, at);
+        match b.get(*at) {
+            Some(b',') => *at += 1,
+            Some(b']') => {
+                *at += 1;
+                return true;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// True when `text` is one complete, syntactically valid JSON object. Unknown
+/// keys and nested values are allowed; truncation, trailing commas, comments
+/// and non-object roots are refused so a damaged file falls back to defaults
+/// instead of being half-applied.
+fn is_json_object(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut at = 0;
+    skip_ws(b, &mut at);
+    if b.get(at) != Some(&b'{') || !json_object(b, &mut at, 0) {
+        return false;
+    }
+    skip_ws(b, &mut at);
+    at == b.len()
+}
+
 impl Config {
     /// Reads a JSON object. Missing fields keep their defaults; a value that is
-    /// not an object is refused (the caller then falls back to defaults).
+    /// not a syntactically valid JSON object is refused (the caller then falls
+    /// back to defaults).
     pub fn from_json(text: &str) -> Result<Self, String> {
         let trimmed = text.trim();
-        if !trimmed.starts_with('{') {
-            return Err("expected a JSON object".into());
+        if !is_json_object(trimmed) {
+            return Err("expected a valid JSON object".into());
         }
         let d = Self::default();
         let cfg = Self {
@@ -170,5 +356,18 @@ mod tests {
         assert!(old.hurt && old.swim && old.crawl && old.climb && old.elytra && old.riding);
         assert!(old.yield_to_cem);
         assert!(Config::from_json("not json").is_err());
+        assert!(Config::from_json("[]").is_err());
+        assert!(Config::from_json("{\"enabled\": false,").is_err());
+        assert!(Config::from_json("{\"enabled\": false,}").is_err());
+        assert!(Config::from_json("{enabled: false}").is_err());
+        assert!(Config::from_json("{\"enabled\": false} trailing").is_err());
+        // Valid JSON with unknown keys and nested values is still accepted.
+        let nested = Config::from_json(
+            "{\"enabled\": false, \"extra\": [1, -2.5e-3, null, true, {\"k\": \"v\\n\"}]}",
+        )
+        .unwrap();
+        assert!(!nested.enabled);
+        assert!(Config::from_json("{\"enabled\": true}").is_ok());
+        assert!(Config::from_json("{}").is_ok());
     }
 }

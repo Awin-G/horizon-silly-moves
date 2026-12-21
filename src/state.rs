@@ -460,9 +460,10 @@ pub fn player_pre(host: &dyn ClientHost, id: u32, local: bool, hurt_time: i32) {
                 ..PlayerState::default()
             };
         }
-        // A client gets no on-ground flag for other players. Vertical velocity
-        // tells a jump (rising) from a fall (falling); the fall latch ends at
-        // the landing velocity and starts the squash.
+        // The client does sync an on-ground flag for other players
+        // (`MobRender.on_ground`), but this path does not use it yet: vertical
+        // velocity tells a jump (rising) from a fall (falling); the fall latch
+        // ends at the landing velocity and starts the squash.
         if vy < -0.06 {
             st.falling = true;
         } else if st.falling && vy > -0.02 {

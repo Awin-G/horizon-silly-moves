@@ -4,6 +4,119 @@ All notable changes to **Silly Moves** (`sillymoves`) are recorded here. The for
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the
 mod's own `0.x` numbering.
 
+## 0.2.0 — 2026-12-21
+
+Configuration is read again on every world entry, item use gains an original pose layer
+(now for other players as well, through a new `get_arm_pose` observation), and a light
+attack-swing follow-through is added. 0.1.1 stays the registry-submitted build.
+
+### Added
+
+- **Configuration reload on world entry.** `sillymoves.txt` is read again whenever you
+  enter a world: leave to the title screen and enter a world again (or restart the game)
+  after editing it. In 0.1.1 the file was read once per game process; now the state
+  (including the config flag and per-player snapshots) is dropped when the local player
+  disappears on the title screen/disconnect (`client_tick_pre` and `render_frame_pre`),
+  so the next world entry reloads it. The file is still not watched while you stay in a
+  world. Verified in game: an in-world edit is not live (`G` still reports the old
+  value), leaving to the title and re-entering loads it; a title-screen edit loads on
+  entry, including `item_use: false` and back.
+- **`get_arm_pose` observation (contract v2).** The mod implements `get_arm_pose` for
+  the local player, other players and humanoid mobs, and **never changes the arm pose**
+  (it always returns `None`): it only records `use_hand`, `ticks_using_item`,
+  `use_animation`, `is_swinging` and `main_arm_left` in a per-frame table. The table is
+  cleared in `render_frame_pre`, filled during the frame's humanoid extraction, merged
+  in `render_player_pre` (local: host `local_item_use` plus the animation/swing
+  observation; remote: the observation only, so a player with no observation is not
+  using anything and no stale state survives) and read in `living_model_posed`. Other
+  players' use and swing state was not readable in 0.1.1; health and climbing remain
+  unreadable, and the on-ground flag is still not used.
+- **Original item-use pose layer (`item_use`, default on).** While an item is in use, the
+  arm holding it stays with vanilla's use pose and the item's own `arm_pose`; the mod
+  adds head, torso, leg and root motion chosen by the vanilla `UseAnimation`: Eat (head
+  down towards the hand with a chewing nod), Drink (head and chest back, slow sway),
+  Block (low braced guard, shield-side foot forward, weight back), Aim for Bow /
+  Crossbow / Trident / Spear (braced stance, slight side lean and twist, level head,
+  slow breathing), Spyglass (head kept level and still, body leaning forward), TootHorn
+  (head up, chest lifted, torso leaning back), Brush (bent forward, head down, slow
+  scrubbing rhythm) and a light Generic layer for Bundle, no use animation or an unknown
+  one. One-handed uses add a very light out-and-back compensation on the free arm; the
+  two-handed uses (Aim, Block) leave both arms alone. The layer eases in over the first
+  two ticks of a use and mixes with low health, hurt, airborne, riding and climbing
+  weights; the idle head look-around is damped while using so the spyglass and the
+  head-following arm poses stay aligned. All motion is deterministic in the model age.
+- **Light attack-swing follow-through (`attack`, default on).** While `is_swinging` is
+  reported (non-empty hand), the torso leans and twists into the blow, the head
+  counter-turns to keep focus and the weight shifts onto the swinging side's foot; the
+  arm swing stays vanilla. Skipped while an item is in use and damped by riding,
+  climbing, airborne, low health and hurt.
+- **Configuration keys `item_use` and `attack`** (both `true`). A file from 0.1.x without
+  them loads with both on; unknown keys and nested values are still accepted; malformed
+  JSON still falls back to defaults.
+- **Tests.** 14 unit tests: configuration round trip, defaults, malformed-JSON rejection
+  and the new keys; landing timer; leaving a world drops the state and the config flag;
+  local and remote use/swing merging (including stale-state clearing); use-animation
+  family mapping and arm/free-arm handedness; item-use and swing weight ramps and damping;
+  per-family pose shapes, determinism and arm-side mirroring; that the arm holding the
+  item is never touched; that upper and lower parts scale separately; the swing pose.
+
+### Changed
+
+- **Other players.** Item-use and swing state for other players is now read through
+  `get_arm_pose`; `PlayerState` carries `use_animation`, `use_ticks`, `use_hand` and
+  `swinging`. README's "Other players and LAN" section now states which state the client
+  has, which of it the public API exposes, and which parts this mod uses: item use/swing
+  are used (since 0.2.0), `MobRender.on_ground` is available but not used yet, sprinting
+  is inferred from limb speed, health and climbing stay local-only. The remote
+  `falling` latch is still not reset when a player leaves the view (noted as a known
+  limitation; a snapshot expiry and `MobRender.on_ground` are planned).
+- **README accuracy.** The "Differences from upstream" list now follows the upstream
+  0.5.1 pack: it does contain water walking/floating, spyglass, brush, throwables, food,
+  potions, bow, shield, tools/sword swings and punches, while crossbow/trident/mace/spear
+  item actions are not in 0.5.1 and random/biome idles, dive and hop-running are work in
+  progress or planned; `head2` only appears in the Just Expressions merged pack. The
+  first-person note now says vanilla does not draw the local body in first person and
+  that a mod opting into `render_first_person_body` gets the posed body. The
+  `yield_to_cem` note says the no-op is deliberate (the upstream pack's item actions read
+  `nbt(...)`, which Horizon's CEM runtime always reports as zero, so no bridge would make
+  them trigger) and that no CEM mixin is added.
+- **Version** `0.2.0` in `Cargo.toml`, `Cargo.lock`, `horizon-mod.toml` and the README.
+  `screenshots/01`–`12` were not retaken; 0.2.0 captures are kept with the round-6 review
+  evidence, not in this repository.
+
+### Verified
+
+- `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
+  (14 passed), `cargo horizon-mod build` and `cargo horizon-mod check` pass; the package
+  declares `get_arm_pose` at contract v2 (hash matching the pinned SDK) and lists
+  `hook:get_arm_pose` in `uses.json`.
+- Official launcher **0.2.111** (Nightly `c666da0`, `native-c666da0-495ef3107eda`, route
+  `prebuilt-api`, `left_out: []`) in an isolated launcher home and game folder: the local
+  player's item use was captured for golden apple (Eat), water bottle (Drink), shield
+  (Block), bow (Bow), crossbow (Crossbow), trident (Trident), spyglass (Spyglass), goat
+  horn (TootHorn) and bundle (Generic), each with `state.using` non-empty; the arms stayed
+  vanilla. Config reload (in-world edit → title → re-enter; title edit → enter;
+  `item_use: false` and back to `true`) was verified in game, and idle/walk/fall/sneak/
+  hurt/low-health/swing were captured as regression checks.
+- Not run: LAN/other-player captures for the new observation, spear, the attack layer
+  isolated with `attack: false`, `low_health` mixed with item use, and the first-person
+  body.
+
+### Known issues and limits
+
+- Item use is a body-language layer: the arms stay vanilla, so eating/drinking read
+  through head/torso motion plus the vanilla arm motion; swim/crawl/elytra keep their own
+  poses with the arms left alone while using.
+- `get_arm_pose` is asked for non-empty hands only: an empty-hand attack swing gets no
+  follow-through; `is_swinging` does not say which hand is swinging (the layer assumes
+  the main arm).
+- Remote item-use/swing observation is not LAN-tested; other players still lack
+  low-health and climbing poses; remote `MobRender.on_ground`/`death_time` and the
+  remote `falling`-latch expiry are not used yet.
+- CEM: `yield_to_cem` remains a no-op in this API-only build; no mixin is added.
+- No new screenshots were added to `screenshots/`; the 0.1.x captures are kept as state
+  captures (see the README provenance note).
+
 ## 0.1.1 — 2026-12-21
 
 Registry-submitted build: one animation fix, config robustness and licence/reference

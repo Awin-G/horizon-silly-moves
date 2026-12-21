@@ -10,7 +10,7 @@ attack-swing follow-through — for your own character and for the other players
 | | |
 |---|---|
 | Mod id | `sillymoves` |
-| Version | `0.2.0` |
+| Version | `0.3.0` |
 | Horizon | 26.3, native API 0.2; pinned to `c666da0ce8ba97d5542e9d321d40f9df10455e29` (Mixins pin `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`) |
 | Side | client only |
 | Licence | MIT (original code and animation math) |
@@ -43,7 +43,7 @@ reach, attack speed or any gameplay value, and sends nothing to servers.
 | Idle | yes | yes | Chest breathing (torso, head and arms rise, chest expands slightly), slow weight shift, arms hanging a little out and drifting, small leg sway. |
 | Walk | yes | yes | Larger arm swing and stride, torso twist with the head counter-rotating, forward lean, a small bounce and hip sway. |
 | Run | yes | yes | Bigger swing, arms angled like bent elbows (via arm length scale), deeper lean, stronger bounce and side-to-side sway, legs slightly apart. |
-| Jump / fall / landing | yes | yes (inferred from velocity) | Rising: arms up and forward, knees tucked, torso tilted back. Falling: arms spread wide and flapping, legs apart, slight body roll. Landing: a short (~7 tick) squash of torso, head and arms with a forward lean. Other players have no ground flag on the client, so jump, fall and the landing squash are inferred from their vertical velocity. |
+| Jump / fall / landing | yes | yes (synced ground flag fused with velocity since 0.3.0) | Rising: arms up and forward, knees tucked, torso tilted back. Falling: arms spread wide and flapping, legs apart, slight body roll. Landing: a short (~7 tick) squash of torso, head and arms with a forward lean. For other players the client's synced `MobRender.on_ground` flag decides air/ground (it covers the jump apex, where velocity alone looks grounded), fused with vertical velocity; a landing squash only starts when a continuously observed player goes from air to ground, so a player who reappears after being out of view gets none. |
 | Sneak | yes | yes | Hunched back, arms held out and forward, lower slow sway, small steps while sneaking. |
 | Low health | yes | no (client cannot read other players' health) | Blends in below 35% health and is at full strength at 15%: slouch, head down, right hand across the chest, left arm hanging, trembling and heavy breathing; idle/walk/run deltas are reduced so the pose reads clearly. |
 | Hurt | yes | yes | Short recoil over the hurt timer (up to 4 ticks): torso and head back, arms up, a step apart; the arms stay out of the way while an item is in use. |
@@ -52,14 +52,15 @@ reach, attack speed or any gameplay value, and sends nothing to servers.
 | Climb | yes | no (the climbing flag is local only) | On ladders, vines and scaffolding: body close to the wall, arms reaching high one after the other, knees bent alternately, gentle rise and fall. |
 | Elytra | yes | yes, when the gliding pose is active | Arms swept back and out like wings, legs together and back, slight body pitch, slow banking. |
 | Riding | yes | yes | Adds a light seat sway and, when the vanilla pose has not already lifted the legs (other players), raises the legs forward. On a horse the local base pose usually already puts the legs forward, so only the sway is added. |
-| Item use | yes | yes, from the frame's `get_arm_pose` reading (LAN not re-tested in 0.2.0) | While an item is in use the arms stay with vanilla's use pose and the item's own `arm_pose` declaration; the mod adds an original layer on the head, torso, legs and root, chosen by the vanilla `UseAnimation`: eating (head down towards the hand, small chewing nod, relaxed stance), drinking (head and chest back, slow sway), blocking with a shield (low braced guard, shield-side foot forward, weight back), aiming with a bow / crossbow / trident / spear (braced stance, slight side lean and twist, level head, slow breathing), spyglass (head kept level and still, body leaning forward), goat horn (head up, chest lifted, torso leaning back), brush (bent forward, head down, slow scrubbing rhythm) and a light generic layer for a bundle, no use animation or an unknown one. One-handed uses add a very light out-and-back compensation on the free arm. The layer eases in over the first two ticks and is damped by riding, climbing, being airborne, low health and hurt. |
+| Item use | yes | yes, from the frame's `get_arm_pose` reading (LAN not re-tested) | While an item is in use the arms stay with vanilla's use pose and the item's own `arm_pose` declaration; the mod adds an original layer on the head, torso, legs and root, chosen by the vanilla `UseAnimation`: eating (head down towards the hand, small chewing nod, relaxed stance), drinking (head and chest back, slow sway), blocking with a shield (low braced guard, shield-side foot forward, weight back), aiming with a bow / crossbow / trident / spear (braced stance, slight side lean and twist, level head, slow breathing), spyglass (head kept level and still, body leaning forward), goat horn (head up, chest lifted, torso leaning back), brush (bent forward, head down, slow scrubbing rhythm) and a light generic layer for a bundle, no use animation or an unknown one. One-handed uses add a very light out-and-back compensation on the free arm. The layer eases in over the first two ticks and is damped by riding, climbing, being airborne, low health and hurt. |
 | Attack swing | yes | yes, when `get_arm_pose` reports the swing | A light follow-through while a swing runs: the torso leans and twists into the blow, the head counter-turns to stay on target and the weight moves onto the swinging side's foot. The arm swing itself stays vanilla. Skipped while an item is in use. |
+| Death | when `death_time` > 0 is reported | when `death_time` > 0 is reported (other players' synced `MobRender.death_time`; the local synthetic model reported 0 in this version) | While a death runs (`death_time` ticks since death, 0 while alive), the ordinary layers fade out over the first three ticks and a light settle pose comes in over the next few: the head lolls to the main-arm side, the torso curls and twists, one knee draws up, the arms loosen. It sits on top of vanilla's own 20-tick tip-over and red dying overlay; `death: false` leaves the ordinary layers running instead. |
 | Head | yes | yes | Idle look-around and small head tilts; weaker while moving, and further reduced while sneaking, low on health, climbing or riding. |
 
 Every group above has its own switch in the configuration file; `head`, `swim`, `crawl`,
-`climb`, `elytra`, `riding`, `hurt`, `low_health`, `item_use` and `attack` are all on by
-default. `strength` scales every added motion from 0 (plain vanilla) through 1 (default)
-to 2 (double). `enabled` is the master switch, also bound to the `G` key.
+`climb`, `elytra`, `riding`, `hurt`, `low_health`, `item_use`, `attack` and `death` are all
+on by default. `strength` scales every added motion from 0 (plain vanilla) through 1
+(default) to 2 (double). `enabled` is the master switch, also bound to the `G` key.
 
 ### Other players and LAN
 
@@ -71,20 +72,25 @@ API exposes it unevenly:
 |---|---|---|---|
 | Rendered pose, limb speed, hurt timer, passenger state, velocity | yes | `living_model_posed`, `render_player_pre`, entity reads | used |
 | Item use and swing (`using_item`, `use_hand`, `ticks_using_item`, `use_animation`, `is_swinging`) | yes (synced, or inferred by the client from the held stack and use flags) | `get_arm_pose` (`HumanoidRenderState`), asked only for a non-empty hand | used since 0.2.0 for the item-use layer and the swing follow-through |
-| On-ground flag | yes (`MobRender.on_ground`, from the server's move packets; can lag while standing still) | `render_player_pre` / `render_living_pre` event | **not used yet**: jump, fall and landing are still inferred from vertical velocity |
+| On-ground flag | yes (`MobRender.on_ground`, from the server's move packets; can be a packet behind a jump) | `render_player_pre` / `render_living_pre` event | used since 0.3.0: fused with vertical velocity for jump/fall/landing (`!on_ground` stays airborne at the apex; `on_ground` + falling velocity is the landing; `on_ground` + rising velocity still counts as rising) |
+| Death timer | yes (`MobRender.death_time`, from the synced death state; ticks since death) | `render_player_pre` and the pose event's `living.death_time` | used since 0.3.0 for the death settle layer and to fade the ordinary layers out |
 | Sprinting | yes (shared entity flags) | no read for another player | inferred from limb speed (walk animation speed above 0.93) |
 | Health | yes (the health bar / death animation use it) | no read for another player (living health is local only) | not available: low health stays local-only |
 | Climbing | no (the client does not simulate it for other players) | none | local-only |
 
-So the table above marks low health and climbing as local-only, while jump/fall/landing
-for others are still inferred from vertical velocity and a sprint is recognised from the
-motion itself. Item use and swing for others were added in 0.2.0 through `get_arm_pose`;
-the per-frame observation table is cleared at the start of every frame, and a frame
-without an observation means the player is not using an item, so a stopped use leaves no
-stale pose. `MobRender.on_ground` and remote `death_time` are available and are planned
-for a later version, together with an expiry for remote snapshots that linger outside the
-view (the current remote `falling` latch is not reset after a player leaves the view, which
-can add one spurious landing squash when they reappear).
+So the table above marks low health and climbing as local-only, while a sprint is
+recognised from the limb speed itself. Item use and swing for others come from
+`get_arm_pose` (0.2.0); the per-frame observation table is cleared at the start of every
+frame, and a frame without an observation means the player is not using an item, so a
+stopped use leaves no stale pose. Since 0.3.0 the other player's ground state is driven
+by the synced `MobRender.on_ground` fused with vertical velocity, and a landing squash
+is only started when the player was drawn in the immediately preceding frame: a player
+who leaves the view and reappears starts a fresh airborne history, so a stale `falling`
+latch can no longer add a spurious landing squash. Remote snapshots that have not been
+drawn for 600 frames (about 5–20 s depending on the frame rate) are dropped, so a reused
+entity id starts fresh too. `MobRender.hurt_time` and `death_time` are read per visible
+player; the death layer fades the ordinary layers out and adds its settle pose while
+`death_time` is positive.
 
 Verified in 0.1.0 over a LAN session (development build at Horizon `7da7e25c`; not repeated
 in 0.2.0) with a host and a guest client (`lan open 0 commands`, guest
@@ -100,10 +106,13 @@ in 0.2.0) with a host and a guest client (`lan open 0 commands`, guest
   waded upright and the follow-up attempt ended in drowning. The code path is the same
   `pose` branch that crawling uses, but remote swim has no captured evidence yet.
 
-0.2.0 added the remote item-use and swing observation path and covers it with unit tests
-(observation-only state, per-frame clearing, no stale state when the observation is
-missing); it has **not** been run in a LAN session yet, and remote item use, remote swing
-and the new item-use layer on another player remain to be captured.
+0.2.0 added the remote item-use and swing observation path and 0.3.0 added the remote
+ground flag, death timer and snapshot expiry; all are covered by unit tests (the fused
+ground state, landing only across continuous observations, out-of-view reset, snapshot
+TTL, observation-only use/swing state, the death weights and settle pose). **Neither
+0.2.0 nor 0.3.0 has been run in a LAN session yet**: remote item use, remote swing, the
+new item-use layer, the on-ground-driven landing and the death layer on another player
+remain to be captured in a two-client test.
 
 ## Resource packs and the original Silly Moves pack
 
@@ -183,8 +192,8 @@ you enter a world**: edit it, leave to the title screen and enter a world again 
 restart the game) and the new values apply. It is not read while you stay in the world,
 and the mod does not watch the file. Missing files, missing keys, unreadable text and
 malformed JSON fall back to defaults; the mod writes a diagnostic to standard error when
-one is available. A file written by an older version (without `item_use` or `attack`)
-loads with both of those on. Pressing `G` toggles `enabled` and writes the file
+one is available. A file written by an older version (without `item_use`, `attack`
+or `death`) loads with those on. Pressing `G` toggles `enabled` and writes the file
 immediately.
 
 ```json
@@ -199,6 +208,7 @@ immediately.
   "hurt": true,
   "item_use": true,
   "attack": true,
+  "death": true,
   "swim": true,
   "crawl": true,
   "climb": true,
@@ -221,6 +231,7 @@ immediately.
 | `hurt` | `true` | Hurt recoil (local and other players, from the hurt timer). |
 | `item_use` | `true` | Original head/torso/leg pose layer while an item is in use, chosen by the vanilla use animation (eat, drink, block, bow/crossbow/trident/spear, spyglass, goat horn, brush, generic); local and other players (other players: code path, see below). |
 | `attack` | `true` | Light torso/head follow-through while an attack or use swing is running (`is_swinging`); the arm swing stays vanilla. |
+| `death` | `true` | While `death_time` is positive, fade the ordinary layers out over a few ticks and add the light death settle pose on top of vanilla's tip-over. Off leaves the ordinary layers running. |
 | `swim` | `true` | Swimming strokes and flutter kicks in water. |
 | `crawl` | `true` | Crawling in the swimming pose out of water. |
 | `climb` | `true` | Climbing ladders, vines and scaffolding (local player). |
@@ -289,21 +300,31 @@ category "Silly Moves"). There are no chat or server commands.
   swing stays vanilla. It was captured with the vanilla swing on, but not isolated with
   `attack: false`.
 - **Other players are still limited by the public client API.** The client synchronises
-  more than the API exposes: item use and swing now come through `get_arm_pose` (for a
-  non-empty hand), but health and a sprint flag have no public read for another player,
-  the climbing flag is not simulated client-side for others, and the available
-  `MobRender.on_ground` is not used yet. Jump, fall and landing for others therefore remain
-  inferred from vertical velocity, and a sprint is inferred from limb speed. Other players
-  get idle, walk/run, jump/fall/landing, sneak, hurt, riding, swim/crawl/elytra when their
-  synced pose says so, and (since 0.2.0) the item-use and swing layers from `get_arm_pose`;
-  they do not get low-health or climbing poses.
-- **LAN evidence gaps.** The 0.1.0 LAN evidence covers idle, walk, run, jump, fall, sneak,
-  hurt, riding and crawling; other-player swim was not reached, remote elytra is confirmed
-  only at the data level, and remote riding hides the legs behind the horse. 0.2.0 did not
-  re-run a LAN session: remote item-use/swing observation is implemented and unit-tested
-  only. A remote `falling` latch that is still set when a player leaves and re-enters the
-  view can add one spurious landing squash on reappearance; a snapshot expiry (and using
-  `MobRender.on_ground`) is planned for a later version.
+  more than the API exposes: item use and swing come through `get_arm_pose` (for a
+  non-empty hand), the ground flag and death timer through `render_player_pre` /
+  `MobRender`, but health and a sprint flag have no public read for another player and
+  the climbing flag is not simulated client-side for others. A sprint is inferred from
+  the limb speed (walk animation speed above 0.93). Other players get idle,
+  walk/run, jump/fall/landing, sneak, hurt, riding, swim/crawl/elytra when their synced
+  pose says so, the death settle while `death_time` is positive, and (since 0.2.0) the
+  item-use and swing layers from `get_arm_pose`; they do not get low-health or climbing
+  poses.
+- **Other players' ground flag can lag.** `MobRender.on_ground` comes from the server's
+  move packets, so it can trail a jump or landing by about a ping; the ground decision
+  fuses it with vertical velocity (`on_ground: false` stays airborne even at the jump
+  apex, where velocity looks grounded; `on_ground: true` with a rising velocity still
+  counts as rising; `on_ground: true` with a falling velocity is the landing). The
+  transition is only acted on when the player was drawn in the immediately preceding
+  frame: a player who reappears after being out of view starts a fresh airborne history
+  with no landing squash, and snapshots not drawn for 600 frames are expired. Landing
+  detection for others is therefore code- and unit-tested only; it has not been seen in
+  a two-client game.
+- **LAN evidence gaps.** The 0.1.0 LAN evidence (development build) covers idle, walk,
+  run, jump, fall, sneak, hurt, riding, crawling; other-player swim was not reached,
+  remote elytra is confirmed only at the data level, and remote riding hides the legs
+  behind the horse. 0.2.0 and 0.3.0 did not re-run a LAN session: remote item-use/swing
+  observation, the remote ground fusion, the snapshot expiry, the death layer and the
+  use layer on another player are implemented and unit-tested only.
 - **Cape, ears and elytra do not follow body bob.** They are separate layers and are not
   part of the `player#main`/`player_slim#main` pose. With a cape the motion amplitude is
   small; vanilla capes are not shown by default.
@@ -322,91 +343,89 @@ category "Silly Moves"). There are no chat or server commands.
 - **Configuration is file-only.** There is no settings screen; only the master switch
   has a key. Per-group switches require editing the file, then leaving to the title
   screen and entering a world again (or restarting the game).
-- **Untested areas.** Sleeping, death and riptide-spin poses are intentionally left to
-  vanilla and were not captured; dedicated servers, non-player models (the pose layers
-  only act on `player#main` / `player_slim#main`; `get_arm_pose` also fires for humanoid
-  mobs and is ignored for them), the item-use layer on another player, spear, the
-  attack layer with `attack: false`, and other animation mods were not tested; screenshots
-  come from isolated test worlds on the local development build and the official 0.2.111
-  build.
+- **The death layer only runs where `death_time` is reported.** Another player's synced
+  `MobRender.death_time` / `living.death_time` drives it. The local player's synthetic
+  model reported `death_time` as 0 while the death screen was up in 0.3.0, and vanilla's
+  own 20-tick tip-over and red overlay remain the main death visual; the settle layer
+  has not been captured on a dying other player (needs a two-client game). Sleeping and
+  riptide-spin poses are still left to vanilla.
+- **Untested areas.** Sleeping and riptide-spin poses are intentionally left to vanilla
+  and were not captured; dedicated servers, non-player models (the pose layers only act
+  on `player#main` / `player_slim#main`; `get_arm_pose` also fires for humanoid mobs and
+  is ignored for them), the item-use layer, on-ground-driven landing and the death layer
+  on another player, spear, the attack layer with `attack: false`, and other animation
+  mods were not tested; screenshots come from isolated test worlds on the local
+  development build and the official 0.2.111 build.
 
-## Verification (0.2.0)
+## Verification (0.3.0)
 
-**Version note.** 0.2.0 adds configuration reloading on world entry, the `get_arm_pose`
-observation (item use and swing state for the local player and other players; the hook
-never replaces the arm pose), the original item-use pose layer with a `item_use` switch,
-and a light swing follow-through with an `attack` switch. 0.1.1 remains the
-registry-submitted build; its fixes (landing squash, malformed-config rejection, licence
-and wording) are kept. The `screenshots/01`–`12` files were not retaken for 0.2.0; the
-0.2.0 captures and logs live with the round-6 review evidence in the workspace
-(`docs/review-all/round6/silly-dev/`), not in this repository.
+**Version note.** 0.3.0 reads another player's synced ground flag
+(`MobRender.on_ground`) and death timer (`MobRender.death_time` / the pose event's
+`living.death_time`), fuses the ground flag with vertical velocity for jump, fall and
+landing, expires snapshots of players who were out of view so a stale landing latch can
+no longer add a spurious landing squash on reappearance, adds a light death settle layer
+with a `death` switch (default on), and removes the unused remote sprint inference
+(remote sprint stays read from the limb speed in `anim.rs`). 0.2.0 is the released
+`v0.2.0` (`087f3ff`); 0.1.1 was the registry-submitted build. The `screenshots/01`–`12`
+files were not retaken for 0.3.0; the 0.3.0 captures and logs live with the round-7
+review evidence in the workspace (`docs/review-all/round7/silly-dev/`), not here.
 
 - **Local checks.** `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test` (14 tests), `cargo horizon-mod build` and
-  `cargo horizon-mod check target/horizon-mod/sillymoves.hmod` pass. The tests cover the
-  config reader (round trip, defaults for missing keys, malformed-JSON rejection, the new
-  `item_use`/`attack` keys, old files without them), the landing timer, dropping state and
-  the config flag when the world is left, merging the local/remote use state with the arm
-  observation, the use-animation family mapping and arm/free-arm handedness, the item-use
-  and swing weight ramps and damping, the per-family pose shapes and determinism, that the
-  arm holding the item is never touched, and upper/lower layer scaling.
-- **Package.** The package reports `get_arm_pose` under the pinned SDK's contract v2
-  (hash `eb2c1a6abd4f84b72fca4b77f8191bea`, matching the SDK surface) and lists
-  `hook:get_arm_pose` in its `uses.json`. The `.hmod` embeds this README, so its final
-  size and SHA-256 for the branch head are recorded in the round-6 review report rather
-  than here.
+  `cargo test` (**21 tests**), `cargo horizon-mod build` and
+  `cargo horizon-mod check target/horizon-mod/sillymoves.hmod` pass. The tests cover:
+  the config reader (round trip, missing keys, malformed JSON, `item_use`/`attack`/`death`
+  keys, older files without them), the landing timer, leaving a world, the local/remote
+  use-selection merge, the use-animation families and arm handedness, use/swing weights
+  and pose shapes, the arm-holding-item untouched, upper/lower scaling, the swing pose,
+  and new in 0.3.0: the remote airborne fusion truth table, a remote jump landing once
+  and the squash decaying, no landing across an out-of-view gap, continuity being only
+  the immediately preceding frame, unseen remote snapshots expiring at the TTL while the
+  local one stays, the death weight fade/settle ramp, and the death pose (deterministic,
+  handedness-mirrored, zero at weight zero).
+- **Package.** Version `0.3.0`; the package declares the same hooks as 0.2.0, including
+  `hook:get_arm_pose` at contract v2 (hash `eb2c1a6abd4f84b72fca4b77f8191bea`, matching
+  the pinned SDK surface). It lists `hook:use_animation` in `uses.json` as in 0.2.0 (the
+  mod does not implement `use_animation`; the default is a no-op). The `.hmod` embeds
+  this README, so its final size and SHA-256 for the branch head are recorded in the
+  round-7 report rather than here.
 - **Official launcher 0.2.111, Nightly `c666da0`, isolated launcher home and game
-  folder.** The 0.2.0 package was installed as a local `.hmod` into the isolated instance
-  (`mods add-github` was not used for this run: the GitHub API rate limit was hit, and
-  installing the branch URL goes through the same launcher validation and native build)
-  and native-built by the launcher: `native-c666da0-495ef3107eda`, route `prebuilt-api`,
-  `left_out: []`; the game process mapped `libmod_silly_moves.so` from that build. The
-  launcher listed it as `sillymoves 0.2.0 (native mod, from GitHub:
-  Awin-G/horizon-silly-moves @ 263a589)`.
-- **Item use, local player (real game).** On a stone platform in a test world, viewed from
-  a fixed side/front camera in third person, with `state.using` non-empty in every
-  capture: golden apple (Eat; head down and forward, torso lean, chewing nod; the apple
-  was consumed), water bottle (Drink), shield (Block; low guard, staggered stance), bow
-  (Bow; arrows in the inventory), crossbow (Crossbow), trident (Trident), spyglass
-  (Spyglass; head level, body forward), goat horn (TootHorn) and bundle (Generic). In
-  every case the arms stayed with vanilla's use pose. Spear and a use-animation-unknown
-  custom item were not captured (the layered code paths are the `Aim` / `Generic` poses,
-  covered by unit tests).
-- **Config reload and `item_use` off (real game).** (1) In the world, the config file was
-  changed to `enabled: false`; pressing `G` showed `Silly Moves: animations OFF` (the
-  in-memory value was still `true`, so the edit was not live). Leaving to the title
-  screen and entering the world again, then pressing `G`, showed
-  `Silly Moves: animations ON`: the title-screen exit had reloaded the file (`enabled:
-  false`). (2) At the title screen the file was set to `enabled: false, item_use: false`;
-  after entering the world `G` showed `animations ON` (the title-time edit was loaded) and
-  the file written by `G` contained `item_use: false`. Holding right click on a golden
-  apple with `item_use: false` gave `state.using` non-empty and a `UseAnimation::Eat` use
-  with no item-use layer (upright head and torso, vanilla use arm); after another title
-  screen edit to `item_use: true` and re-entry, the eating layer was back. The on/off
-  eating frames are side by side in the round-6 evidence
-  (`comparisons/cmp-eat-item_use.png`). The old-format file (15 keys, no `item_use` or
-  `attack`) that the isolated world started with loaded with both on, and `G` wrote the
-  17-key file.
-- **Regression (real game, default config).** Captured: idle, walk (0.6 s forward,
-  `on_ground` true), a fall from 11 blocks (arms spread, legs apart, landed with fall
-  damage), sneak, hurt (`damage @s 3`: red flash and recoil, `hurt_time` 5), low health
-  (3/20: bent over, right hand on chest) and a vanilla arm swing with `attack` on. The
-  other layers were not changed by 0.2.0 except the head layer's damping while an item is
-  in use (zero otherwise), and the landing/config tests still pass; the 0.1.1 QA run
-  covered the remaining states (`swim`, `crawl`, `climb`, `elytra`, `riding`) on the same
-  animation code.
-- **Not run in 0.2.0.** LAN/other-player captures (remote item-use/swing observation and
-  merging are implemented and unit-tested only), spear, the attack layer isolated with
-  `attack: false`, `low_health` combined with item use, `MobRender.on_ground`-based remote
-  grounding, and the first-person body.
-- **0.1.1 evidence (kept for history).** 0.1.1 fixed the landing squash while standing,
-  rejected truncated/malformed config files as a whole, corrected the `LICENSE`
-  copyright holder and the config wording; it was installed from its release asset in the
-  official launcher (`native-c666da0-221beafd1d37`), the landing sequence and the
-  malformed/partial config cases were re-checked in game, `cargo test` passed its two
-  tests, and `screenshots/01`–`07` were taken on the official 0.2.111 build (0.1.0
-  sources), while `screenshots/08`–`12` come from the local development build at Horizon
-  `7da7e25c` (0.1.0-era; the mixin state bridge is not part of this release).
+  folder.** The 0.3.0 package was installed as a local `.hmod` and native-built by the
+  launcher (`native-c666da0-8b86b4fd1831`, prebuilt game / API-only path, no mixin); the
+  launcher listed `sillymoves 0.3.0 (native mod, from GitHub: Awin-G/horizon-silly-moves @
+  WIP-dev)`. A pre-existing 0.2.0-format config (17 keys, no `death`) loaded and pressing
+  `G` wrote back the 18-key file with `"death": true`, so old files keep working.
+- **Real-game regression (local player, fixed side/front cameras, HUD hidden).** Captured:
+  idle, eating a golden apple (`state.using = {slot: 0, ticks: 28}` earlier, `food`
+  decreasing, particles; the item-use layer and head-down/torso lean still read as in
+  0.2.0), walk (stepping, arm swing, bounce), an 11-block fall (`on_ground: false`,
+  `vy = -0.447`; arms spread and flapping, legs apart; landed with 8 fall damage to 4/20),
+  low health (4/20 then 3/20: bent over, right hand across the chest), hurt
+  (`damage @s 1`, `hurt_time` 8 right after; red flash and recoil), sneak (hunched, arms
+  forward), and the landing sequence (the capture was taken just after touchdown, so the
+  ~7-tick squash is already mostly decayed; the landing timer itself is covered by the
+  existing unit test and unchanged this release).
+- **Not run in 0.3.0.** A two-client LAN session: the remote `on_ground` landing, the
+  snapshot expiry, the death layer on a dying other player (vanilla's tip-over plus the
+  settle pose), remote item use/swing and the item-use/attack layers on another player
+  are implemented and unit-tested only. Local death: the local synthetic model reported
+  `death_time` as 0 while the death screen was up, so the death layer could not be
+  captured on the local body; it targets players whose render state carries a positive
+  `death_time` (other players). Spear and `attack: false` remain uncaptured.
+- **0.2.0 (released `v0.2.0`, commit `087f3ff`).** Added configuration reload on world
+  entry (verified in game: in-world edit not live, title round trip reloads, title edit
+  loads, `item_use: false` and back) and the `get_arm_pose` observation (contract v2,
+  never replaces the arm pose) feeding the item-use layer and the swing follow-through
+  for local and other players; 14 tests; official launcher 0.2.111 isolated run
+  (`native-c666da0-495ef3107eda`, package 106,898 B) captured item use for golden apple,
+  water bottle, shield, bow, crossbow, trident, spyglass, goat horn and bundle, with
+  regression checks. Verified on the package built from the release commit. 0.2.0 was
+  not LAN-tested; remote item use/swing remained code- and unit-tested only.
+- **0.1.1 (registry-submitted build).** Fixed the landing squash while standing,
+  rejected truncated/malformed config files as a whole, corrected the `LICENSE` holder
+  and the config wording; installed from its release asset in the official launcher
+  (`native-c666da0-221beafd1d37`) and re-checked in game; `screenshots/01`–`07` were
+  taken on the official 0.2.111 build (0.1.0 sources), `08`–`12` on the local
+  development build at Horizon `7da7e25c` (0.1.0-era).
 
 ## Building
 
@@ -455,13 +474,15 @@ All captures are real in-game screenshots taken with `horizon-ctl screenshot` in
 test worlds. They show the vanilla game world, which is normal for mod screenshots;
 no Silly Moves pack assets are shown and none are included in this repository.
 
-**0.2.0 was not re-photographed here.** No file was added to `screenshots/` for 0.2.0;
-the 0.1.x captures below are kept as state captures. The 0.2.0 item-use, config-reload
-and regression captures, logs and comparison montages are kept with the round-6 review
-evidence in the workspace (`docs/review-all/round6/silly-dev/evidence/`), outside this
-repository. `01`–`07` were taken on the official 0.2.111 launcher build (0.1.0 sources);
-`08`–`12` come from the local development build at Horizon `7da7e25c` (0.1.0-era, with the
-mixin CEM bridge that 0.1.1 removed).
+**0.2.0 and 0.3.0 were not re-photographed here.** No file was added to `screenshots/`
+for either version; the 0.1.x captures below are kept as state captures. The 0.2.0
+item-use, config-reload and regression captures and the 0.3.0 regression captures, logs
+and comparison montages are kept with the round-6 and round-7 review evidence in the
+workspace (`docs/review-all/round6/silly-dev/evidence/`,
+`docs/review-all/round7/silly-dev/evidence/`), outside this repository. `01`–`07` were
+taken on the official 0.2.111 launcher build (0.1.0 sources); `08`–`12` come from the
+local development build at Horizon `7da7e25c` (0.1.0-era, with the mixin CEM bridge that
+0.1.1 removed).
 
 | File | Shows |
 |---|---|

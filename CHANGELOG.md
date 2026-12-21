@@ -4,6 +4,97 @@ All notable changes to **Silly Moves** (`sillymoves`) are recorded here. The for
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the
 mod's own `0.x` numbering.
 
+## 0.3.0 — 2026-12-22
+
+Another player's ground state is now driven by the client's synced `MobRender.on_ground`
+flag fused with vertical velocity, snapshots of players who leave the view are reset and
+expired so a stale landing latch cannot add a spurious landing squash on reappearance,
+and a light death layer fades the ordinary layers out while `death_time` is positive.
+0.2.0 (`v0.2.0`) stays the released version.
+
+### Added
+
+- **Other players' lands from the synced ground flag.** `render_player_pre` now reads
+  `MobRender.on_ground` (from the server's move packets) into `PlayerState.on_ground`
+  through a fused rule (`state::remote_airborne`): a synced `false` is airborne even at
+  the jump apex where velocity looks grounded, `true` with a rising velocity
+  (`vy > 0.045`) is a ground flag a packet behind the jump and still counts as rising,
+  and `true` with a falling or zero velocity is the landing frame. `anim.rs` uses
+  `input.on_ground` for another player's grounded gate instead of `airborne < 0.05`, so
+  walk/run and the landing squash are not applied in mid-air at the apex.
+- **Remote landing only across continuous observations.** A landing squash starts only
+  when the player was drawn in the immediately preceding frame (`last_seen_frame`
+  within one frame); a player who was out of view starts a fresh airborne history with
+  no squash across the gap. `PlayerState` drops the old `falling` latch and keeps
+  `was_airborne` for the local player and for remote continuity alike. Remote snapshots
+  not drawn for 600 frames (about 5–20 s depending on the frame rate) are expired each
+  frame, so a replaced player or a reused entity id starts fresh.
+- **Death layer (`death`, default on).** `render_player_pre` reads
+  `MobRender.death_time` into `PlayerState.death_time`; `living_model_posed` uses the
+  pose event's partial-tick `living.death_time` (falling back to the snapshot). When
+  `death_time > 0`, `anim::death_weights` fades the ordinary layers out over the first
+  three ticks and brings a light settle pose in over the first eight: the head lolls to
+  the main-arm side, the torso curls and twists, one knee draws up, the arms loosen;
+  this sits on top of vanilla's own 20-tick tip-over and red dying overlay. `death: false`
+  leaves the ordinary layers running instead (the 0.2.0 behaviour).
+- **Tests.** 21 tests (up from 14): the remote airborne fusion truth table, a remote jump
+  landing once with the squash decaying over seven ticks, no landing across an
+  out-of-view gap, continuity being only the preceding frame, unseen remote snapshots
+  expiring at the TTL while the local one stays, the death weight fade/settle ramp, and
+  the death pose (deterministic, handedness-mirrored, zero at weight zero). The config
+  tests cover the new `death` key and older files loading with it on.
+
+### Changed
+
+- **Sprinting for other players.** Removed the unused remote `sprinting` write and
+  `horizontal > 0.25` inference from `state.rs`; another player's sprint stays read from
+  the limb speed (walk animation speed above 0.93) in `anim.rs`, which is the only
+  signal the animation used. `PlayerState.sprinting` is now documented as local-only.
+- **Snapshots.** `PlayerState.last_seen_frame` records the last frame the player was
+  refreshed (local in `frame`, another player in `player_pre`); `frame` increments a
+  `frame_id` counter, expires stale remote snapshots and leaves the local player alone.
+- **README.** Other-players matrix now marks `MobRender.on_ground` and `death_time` as
+  used since 0.3.0 (fused ground rule, continuous-observation landing, snapshot expiry,
+  death layer); jump/fall/landing row, limitations, LAN evidence gaps, untested areas,
+  configuration sample and keys (`death`), screenshots provenance and Verification were
+  updated. 0.2.0 and 0.1.1 verification are kept as history.
+- **Version** `0.3.0` in `Cargo.toml`, `Cargo.lock`, `horizon-mod.toml` and the README.
+  `screenshots/01`–`12` were not retaken; 0.2.0 and 0.3.0 captures are kept with the
+  round review evidence, not in this repository.
+
+### Verified
+
+- `cargo fmt -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
+  (21 passed), `cargo horizon-mod build` and `cargo horizon-mod check` pass; the package
+  declares the same hooks as 0.2.0, including `hook:get_arm_pose` at contract v2 (hash
+  matching the pinned SDK).
+- Official launcher **0.2.111** (Nightly `c666da0`, isolated launcher home and game
+  folder; local `.hmod` install, `native-c666da0-8b86b4fd1831`, prebuilt game / API-only
+  path): a pre-existing 0.2.0 config (17 keys, no `death`) loaded and `G` wrote back the
+  18-key file with `"death": true`; local regression captured idle, eating a golden apple
+  (item-use layer and `state.using` again), walk, an 11-block fall with fall damage, low
+  health, hurt and sneak. The local synthetic model reported `death_time` as 0 while the
+  death screen was up, so the death layer was not captured on the local body.
+- Not run: a two-client LAN session (remote `on_ground` landing, snapshot expiry, the
+  death layer on a dying other player, remote item use/swing and its layers), spear,
+  and the attack layer isolated with `attack: false`.
+
+### Known issues and limits
+
+- Another player's `MobRender.on_ground` comes from move packets and can lag a jump or
+  landing by about a ping; the fused rule and the continuous-observation requirement
+  keep that from producing a spurious or stuck squash, but remote landing behavior is
+  code- and unit-tested only, not seen in a two-client game.
+- The death layer only runs where `death_time > 0` is reported (another player's synced
+  state). The local synthetic model reported `death_time` as 0, so local death keeps
+  vanilla's tip-over and death screen; the settle pose on a dying other player has not
+  been captured.
+- Other players still get no low-health or climbing poses, and sprinting is still
+  inferred from limb speed; remote item use/swing and the item-use/attack layers remain
+  uncaptured over LAN.
+- `hook:use_animation` remains listed in `uses.json` (the mod does not implement it; the
+  default is a no-op), as in 0.2.0.
+
 ## 0.2.0 — 2026-12-21
 
 Configuration is read again on every world entry, item use gains an original pose layer

@@ -58,9 +58,11 @@ impl Hooks for SillyMoves {
     }
 
     /// Once per visible player, before its model is posed: refreshes the
-    /// per-player snapshot (hurt timer and, for other players, velocity,
-    /// passenger state, inferred sprint/airborne and this frame's item-use and
-    /// swing observation).
+    /// per-player snapshot (hurt timer, death timer and, for other players,
+    /// the synced on-ground flag fused with velocity, passenger state and this
+    /// frame's item-use and swing observation). A player not drawn in the
+    /// previous frame starts a fresh airborne/landing history, and snapshots
+    /// unseen for a while are expired.
     fn render_player_pre(
         &self,
         host: &dyn ClientHost,
@@ -69,6 +71,8 @@ impl Hooks for SillyMoves {
         state::player_pre(
             host,
             event.player.id,
+            event.player.on_ground,
+            event.player.death_time,
             event.who.local,
             event.player.hurt_time,
         );
@@ -96,6 +100,15 @@ impl Hooks for SillyMoves {
         let st = st.unwrap_or_default();
         let obs = state::arm_observation(event.entity.id);
         let use_in = state::use_inputs(&st, is_local, obs);
+        // Death ticks since death for the settle layer: the pose event's
+        // `living.death_time` carries the partial tick; `MobRender.death_time`
+        // from the snapshot is the fallback (both read the rendered player's
+        // `death_time`, 0 while alive).
+        let death_time = if living.death_time > 0.0 {
+            living.death_time
+        } else {
+            st.death_time as f32
+        };
         let input = anim::Input {
             age: event.entity.age,
             walk_pos: living.walk_animation_pos,
@@ -113,6 +126,7 @@ impl Hooks for SillyMoves {
             use_hand: use_in.use_hand,
             main_arm_left: use_in.main_arm_left,
             swinging: use_in.swinging,
+            death_time,
             land: st.land,
             hurt: st.hurt,
             riding: st.riding,

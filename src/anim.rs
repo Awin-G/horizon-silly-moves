@@ -22,7 +22,9 @@
 //! (`state.rs`): `walk_animation_speed`, on-ground, sprinting, vertical
 //! velocity, health (local), hurt timer, riding, climbing, and the item-use
 //! and swing state observed through `get_arm_pose` for the local player and
-//! for other players.
+//! for other players. Another player's on-ground flag is the fused synced
+//! `MobRender.on_ground` state; `death_time` fades the ordinary layers out and
+//! brings a light settle pose in while a death is in progress.
 //!
 //! The item-use layer is original maths like the rest: it never touches the
 //! arm holding the used item (vanilla's use pose and the item's own arm_pose
@@ -52,6 +54,9 @@ pub struct Input {
     /// Whether this is the window's own player (health, using-item and
     /// climbing are only known for it).
     pub is_local: bool,
+    /// Local player: the host's on-ground flag. Other players: the fused
+    /// ground state from the synced `MobRender.on_ground` and velocity
+    /// (`state::advance_remote_ground`).
     pub on_ground: bool,
     pub sprinting: bool,
     /// 0..1; 1 when full health.
@@ -73,6 +78,11 @@ pub struct Input {
     pub main_arm_left: bool,
     /// Whether an attack/use swing is running (`LivingEntity.isSwinging`).
     pub swinging: bool,
+    /// Ticks since this player died (partial tick included), 0 while alive:
+    /// the pose event's `living.death_time`, or `MobRender.death_time` when
+    /// the former is absent. Non-zero fades the ordinary layers out and
+    /// brings the death settle layer in.
+    pub death_time: f32,
     /// 0..1 landing squash, 0 when not landing.
     pub land: f32,
     /// 0..1 hurt flinch weight, 0 when not hurt.
@@ -187,6 +197,33 @@ fn finish(model: &mut FrameModelPoseEdit, orig: Parts, p: Parts, strength: f32) 
         return false;
     }
     Parts::from_list(out).write(model);
+    true
+}
+
+/// Finishes a pose with the death layer: the ordinary layers are scaled by
+/// `alive` (fading out over the first ticks of a death) and, when `death` is
+/// positive, the settle pose is added on top of what was written. With no
+/// death in progress this is exactly [`finish`] with `cfg.strength`.
+fn finish_death(
+    model: &mut FrameModelPoseEdit,
+    orig: Parts,
+    p: Parts,
+    cfg: &Config,
+    death: f32,
+    alive: f32,
+    main_arm_left: bool,
+) -> bool {
+    let strength = cfg.strength;
+    let wrote = finish(model, orig, p, strength * alive);
+    let weight = (death * strength).clamp(0.0, 1.0);
+    if weight <= 0.0 || strength <= 0.0 {
+        return wrote;
+    }
+    // The living layers are already blended (or the model still holds the
+    // vanilla pose when `alive` reached zero): add the death pose on top.
+    let mut q = Parts::read(model).unwrap_or(orig);
+    apply_death_pose(&mut q, weight, main_arm_left);
+    q.write(model);
     true
 }
 
@@ -562,6 +599,60 @@ fn apply_use_pose(p: &mut Parts, d: &UsePose, upper: f32, lower: f32, free_right
     };
 }
 
+/// The death layer's weights: `(death, alive)`. While a player is alive (or
+/// the `death` switch is off) they are `(0, 1)` and nothing changes. Once
+/// `death_time` is positive the ordinary layers fade out over the first three
+/// ticks (`alive`) and the death settle pose comes in over the first eight
+/// ticks (`death`), while vanilla's own tip-over runs for 20 ticks.
+pub fn death_weights(enabled: bool, death_time: f32) -> (f32, f32) {
+    if !enabled || death_time <= 0.0 {
+        return (0.0, 1.0);
+    }
+    let t = death_time.max(0.0);
+    let alive = 1.0 - smoothstep(0.0, 3.0, t);
+    let death = smoothstep(0.5, 8.0, t);
+    (death, alive)
+}
+
+/// A light dying settle pose on top of vanilla's tip-over, scaled by `death`
+/// (0..1 from [`death_weights`]): the head lolls towards the main-arm side,
+/// the torso curls and twists with the fall, one knee draws up, and the arms
+/// loosen (the main arm falls back and out, the other folds forward). It is
+/// deterministic: no age term, only the monotonic death weight.
+fn apply_death_pose(p: &mut Parts, death: f32, main_arm_left: bool) {
+    let d = death.clamp(0.0, 1.0);
+    // The side the body settles towards: the main-arm side (+1 right, -1 left).
+    let side = if main_arm_left { -1.0 } else { 1.0 };
+    // Head lolls to the side and drops.
+    p.head.x_rot += 0.20 * d;
+    p.head.y_rot += 0.12 * side * d;
+    p.head.z_rot += 0.14 * side * d;
+    // Torso curls in, twists and sinks a little.
+    p.body.x_rot += 0.10 * d;
+    p.body.y_rot += 0.10 * side * d;
+    p.body.z_rot += 0.06 * side * d;
+    p.body.y += 0.30 * d;
+    // One knee draws up (the main-arm side), the legs go slack and part.
+    p.right_leg.x_rot += if side > 0.0 { 0.22 } else { 0.08 } * d;
+    p.left_leg.x_rot += if side > 0.0 { 0.08 } else { 0.22 } * d;
+    p.right_leg.z_rot += 0.08 * d;
+    p.left_leg.z_rot -= 0.08 * d;
+    // Arms loosen with the fall.
+    let main_z = 0.18 * side * d;
+    if main_arm_left {
+        p.left_arm.x_rot += 0.10 * d;
+        p.left_arm.z_rot += main_z;
+        p.right_arm.x_rot -= 0.16 * d;
+        p.right_arm.z_rot -= 0.05 * d;
+    } else {
+        p.right_arm.x_rot += 0.10 * d;
+        p.right_arm.z_rot += main_z;
+        p.left_arm.x_rot -= 0.16 * d;
+        p.left_arm.z_rot += 0.05 * d;
+    }
+    p.root.x_rot += 0.04 * d;
+}
+
 /// Whether `layer` is a player body model this mod animates.
 pub fn is_player_body(layer: &str) -> bool {
     layer == "minecraft:player#main" || layer == "minecraft:player_slim#main"
@@ -587,6 +678,10 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
         return false;
     }
     let t = input.age;
+    // Death: `death_time` > 0 (ticks since death, 0 alive) fades the ordinary
+    // layers out over a few ticks and brings the settle pose in on top of
+    // vanilla's own 20-tick tip-over.
+    let (death, alive) = death_weights(cfg.death, input.death_time);
 
     // ---- swim / crawl / elytra: their own branch (vanilla swim pose is the
     // base; we add strokes, kicks, wing sweep) ---------------------------------
@@ -653,7 +748,7 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
             p.root.z_rot += 0.05 * (t * 0.11).sin();
             p.root.x_rot += 0.03 * (t * 0.08 + 0.7).sin();
         }
-        return finish(model, orig, p, cfg.strength);
+        return finish_death(model, orig, p, cfg, death, alive, input.main_arm_left);
     }
 
     // ---- grounded (and airborne) standing / crouching states ------------------
@@ -696,13 +791,11 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
         fall = smoothstep(0.06, 0.65, -input.velocity_y);
     }
     let airborne = jump.max(fall);
-    // Other players' on-ground flag is not synced; their vertical velocity
-    // decides whether walk/run applies (see state.rs).
-    let grounded = if input.is_local {
-        input.on_ground || !air_ok
-    } else {
-        airborne < 0.05
-    };
+    // The local player's on-ground flag comes from the host; other players'
+    // is the fused `MobRender.on_ground` + velocity state from state.rs. A
+    // state that owns the body (sneak, ride, climb, water, elytra) is always
+    // grounded for walk/run/landing purposes.
+    let grounded = input.on_ground || !air_ok;
     let moving =
         moving0 * if grounded { 1.0 } else { 0.0 } * (1.0 - 0.80 * climb) * (1.0 - 0.90 * ride);
     let land = if cfg.airborne && grounded && climb < 0.5 && ride < 0.5 {
@@ -1043,7 +1136,7 @@ pub fn animate(model: &mut FrameModelPoseEdit, layer: &str, input: &Input, cfg: 
         apply_use_pose(&mut p, &pose, swing_upper, swing_lower, true);
     }
 
-    finish(model, orig, p, cfg.strength)
+    finish_death(model, orig, p, cfg, death, alive, input.main_arm_left)
 }
 
 #[cfg(test)]
@@ -1338,6 +1431,73 @@ mod tests {
         apply_use_pose(&mut full, &pose, 1.0, 1.0, false);
         assert!((full.head.x_rot * 0.5 - half.head.x_rot).abs() < 1e-6);
         assert!((full.right_leg.z_rot * 0.5 - half.right_leg.z_rot).abs() < 1e-6);
+    }
+
+    #[test]
+    fn death_weights_fade_the_living_layers_out_and_bring_the_settle_in() {
+        // Alive or switched off: nothing changes.
+        assert_eq!(death_weights(true, 0.0), (0.0, 1.0));
+        assert_eq!(death_weights(true, -2.0), (0.0, 1.0));
+        assert_eq!(death_weights(false, 5.0), (0.0, 1.0));
+        // Just died: the living layers are still mostly on, the settle pose
+        // is only starting.
+        let (d1, a1) = death_weights(true, 1.0);
+        assert!(d1 > 0.0 && d1 < 0.2);
+        assert!(a1 > 0.5 && a1 < 1.0);
+        // A couple of ticks later the living layers are gone while the death
+        // pose is well in; by tick 8 it is complete and stays complete.
+        let (d3, a3) = death_weights(true, 3.0);
+        assert!(a3 == 0.0);
+        assert!(d3 > 0.0 && d3 < 1.0);
+        let (d8, a8) = death_weights(true, 8.0);
+        assert_eq!((d8, a8), (1.0, 0.0));
+        assert_eq!(death_weights(true, 20.0), (1.0, 0.0));
+        // Monotonic: the settle only comes in, the living layers only fade.
+        let mut prev = (0.0, 1.0);
+        for i in 1..=20 {
+            let cur = death_weights(true, i as f32 * 0.5);
+            assert!(cur.0 >= prev.0, "death weight must not fall at {i}");
+            assert!(cur.1 <= prev.1, "alive weight must not rise at {i}");
+            assert!((0.0..=1.0).contains(&cur.0) && (0.0..=1.0).contains(&cur.1));
+            prev = cur;
+        }
+    }
+
+    #[test]
+    fn the_death_pose_settles_to_the_main_arm_side_and_is_deterministic() {
+        // At weight zero nothing moves.
+        let mut p = zero_parts();
+        apply_death_pose(&mut p, 0.0, false);
+        assert_eq!(p.list(), zero_parts().list());
+
+        // Right-handed: the head lolls right, the right arm falls back and
+        // out, the left arm folds forward, the right knee draws up more.
+        let mut r = zero_parts();
+        apply_death_pose(&mut r, 1.0, false);
+        let mut r2 = zero_parts();
+        apply_death_pose(&mut r2, 1.0, false);
+        assert_eq!(r.list(), r2.list(), "deterministic in the death weight");
+        assert!(r.head.x_rot > 0.0 && r.head.y_rot > 0.0 && r.head.z_rot > 0.0);
+        assert!(r.body.x_rot > 0.0 && r.body.y > 0.0);
+        assert!(r.right_arm.x_rot > 0.0 && r.right_arm.z_rot > 0.0);
+        assert!(r.left_arm.x_rot < 0.0 && r.left_arm.z_rot > 0.0);
+        assert!(r.right_leg.x_rot > r.left_leg.x_rot);
+        assert!(r.right_leg.x_rot > 0.0 && r.left_leg.z_rot < 0.0);
+
+        // Left-handed mirrors the side: head lolls left, the left arm falls
+        // out, the left knee draws up more.
+        let mut l = zero_parts();
+        apply_death_pose(&mut l, 1.0, true);
+        assert!(l.head.y_rot < 0.0 && l.head.z_rot < 0.0);
+        assert!(l.left_arm.x_rot > 0.0 && l.left_arm.z_rot < 0.0);
+        assert!(l.right_arm.x_rot < 0.0 && l.right_arm.z_rot < 0.0);
+        assert!(l.left_leg.x_rot > l.right_leg.x_rot);
+
+        // Half weight is half the settle.
+        let mut h = zero_parts();
+        apply_death_pose(&mut h, 0.5, false);
+        assert!((h.head.x_rot * 2.0 - r.head.x_rot).abs() < 1e-6);
+        assert!((h.right_leg.x_rot * 2.0 - r.right_leg.x_rot).abs() < 1e-6);
     }
 
     #[test]

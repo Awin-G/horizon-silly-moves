@@ -20,13 +20,21 @@
 //!   how a stopped use or swing is told from a running one.
 //! - `render_player_pre` (`player_pre`) runs once per visible player with the
 //!   host (and that player's `MobRender`): it refreshes the **hurt** and
-//!   passenger flags, and for other players reads what a client can legally
-//!   know: `velocity` (so jump/fall/sprint are inferred), `passenger`, the
-//!   hurt timer and, from the frame's arm observation, item use and swing
-//!   state. Other players' health and climbing flag are still not readable on
-//!   a client (`living_health` resolves only the local player and tracked
-//!   mobs hold no usable health; `PlayerMotion` is the local body), so those
-//!   states stay local-only. See `README.md` for the details.
+//!   passenger flags and the death timer, and for other players reads what a
+//!   client can legally know: the synced **on-ground** flag
+//!   (`MobRender.on_ground`, from the server's move packets) fused with the
+//!   vertical **velocity**, `death_time`, `passenger`, the hurt timer and,
+//!   from the frame's arm observation, item use and swing state. A landing
+//!   for another player is the frame their fused ground flag turns from air
+//!   to ground while they were drawn continuously; a player who was out of
+//!   view gets no landing squash across the gap (see `advance_remote_ground`
+//!   and `REMOTE_SNAPSHOT_TTL_FRAMES`). Sprinting for another player is read
+//!   from the limb speed in `anim.rs` (`walk_animation_speed` above 0.93);
+//!   no per-frame sprint field is kept for others. Other players' health and
+//!   climbing flag are still not readable on a client (`living_health`
+//!   resolves only the local player and tracked mobs hold no usable health;
+//!   `PlayerMotion` is the local body), so those states stay local-only. See
+//!   `README.md` for the details.
 //!
 //! `render_frame_pre` runs before the frame's `get_arm_pose` calls, which in
 //! turn run before `render_player_pre` and `living_model_posed`; the item-use
@@ -52,13 +60,27 @@ pub const MOD_ID: &str = "sillymoves";
 pub const CONFIG_FILE: &str = "sillymoves.txt";
 pub const TOGGLE_KEY: &str = "toggle";
 
+/// Vertical velocity (blocks/tick) above which another player still counts
+/// as rising when the synced ground flag is a packet behind the jump.
+const REMOTE_RISE_VY: f32 = 0.045;
+
+/// Frames after which a remote player's snapshot is dropped when they were
+/// not drawn (about 5-20 s depending on the frame rate), so an entity id that
+/// comes back (or is reused) starts from a fresh snapshot.
+const REMOTE_SNAPSHOT_TTL_FRAMES: u64 = 600;
+
 #[derive(Clone, Copy, Debug)]
 pub struct PlayerState {
     /// False until this player has been seen this world.
     pub valid: bool,
     pub id: u32,
     pub is_local: bool,
+    /// Local player: `host.local_is_on_ground()`. Other players: the fused
+    /// ground state (`remote_airborne`), which also decides jump, fall and
+    /// landing for them.
     pub on_ground: bool,
+    /// Local player only; other players' sprinting is read from the limb
+    /// speed (`walk_animation_speed`) in `anim.rs`.
     pub sprinting: bool,
     /// 1.0 when full health (also the value for other players, whose health
     /// a client cannot read).
@@ -77,15 +99,20 @@ pub struct PlayerState {
     pub swinging: bool,
     /// 0..1 hurt flinch weight (`hurtTime` ticks / 4, clamped).
     pub hurt: f32,
+    /// Ticks since this player died, 0 while alive (`MobRender.death_time`;
+    /// the pose event's `living.death_time` is the partial-tick version).
+    pub death_time: i32,
     /// Riding a vehicle (`Entity.isPassenger`).
     pub riding: bool,
     /// On a climbable block (local player only; see module docs).
     pub climbing: bool,
-    /// Local player's last frame was airborne (landing squash detection).
+    /// Last observed frame was airborne (landing squash detection for the
+    /// local player in `frame` and for other players in `advance_remote_ground`).
     was_airborne: bool,
-    /// Other players: latched while falling, so landing can be told from the
-    /// vertical velocity alone.
-    falling: bool,
+    /// Last frame (see `ModState::frame_id`) this player was refreshed: the
+    /// local player in `frame`, another player in `player_pre`. Used to tell
+    /// a continuous observation from a reappearance after leaving the view.
+    last_seen_frame: u64,
     land_ticks: f32,
     /// 0..1 landing squash.
     pub land: f32,
@@ -107,10 +134,11 @@ impl Default for PlayerState {
             use_hand: None,
             swinging: false,
             hurt: 0.0,
+            death_time: 0,
             riding: false,
             climbing: false,
             was_airborne: false,
-            falling: false,
+            last_seen_frame: 0,
             land_ticks: 0.0,
             land: 0.0,
         }
@@ -165,6 +193,10 @@ pub struct ModState {
     arm: HashMap<u32, ArmObservation>,
     pub cfg: Config,
     config_loaded: bool,
+    /// Rendered frame counter (incremented at the start of `frame`), used to
+    /// tell a continuous observation from a player who left the view and to
+    /// expire stale remote snapshots.
+    frame_id: u64,
     /// Ticks elapsed since the last frame (0 while paused), for landing timers.
     dt_ticks: f32,
 }
@@ -176,6 +208,7 @@ impl ModState {
             arm: HashMap::new(),
             cfg: Config::default(),
             config_loaded: false,
+            frame_id: 0,
             dt_ticks: 1.0,
         }
     }
@@ -196,6 +229,7 @@ fn leave_world(s: &mut ModState) {
     s.players.clear();
     s.arm.clear();
     s.config_loaded = false;
+    s.frame_id = 0;
     s.dt_ticks = 1.0;
 }
 
@@ -355,6 +389,80 @@ fn advance_landing(
     }
 }
 
+/// Whether another player is airborne this frame, from the synced ground flag
+/// and vertical velocity.
+///
+/// `on_ground` is the client-synced `MobRender.on_ground` (from the server's
+/// move packets) and `vy` the entity's vertical velocity. A synced `false`
+/// stays airborne even at the apex of a jump, where velocity alone cannot
+/// tell; `true` with a rising velocity is a ground flag a packet behind the
+/// jump, so it still counts as airborne. `true` with a falling or zero
+/// velocity is the landing frame.
+pub fn remote_airborne(on_ground: bool, vy: f32) -> bool {
+    !on_ground || vy > REMOTE_RISE_VY
+}
+
+/// One frame's ground result for another player (`advance_remote_ground`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RemoteGround {
+    /// This frame's fused airborne state (the next frame's previous state).
+    pub airborne: bool,
+    pub on_ground: bool,
+    /// Remaining landing-squash timer; 7 on a landing, then decaying.
+    pub land_ticks: f32,
+    /// True on the frame the player was seen landing from the air.
+    pub landed: bool,
+}
+
+/// Advances another player's ground/landing state by one frame.
+///
+/// `was_airborne` is the previous continuous frame's fused airborne state.
+/// `continuous` is false on the first observation or when the player was not
+/// drawn in the frame before (they left the view): transient state is dropped
+/// and no landing is reported across the gap, so a stale airborne latch never
+/// adds a spurious landing squash when they reappear. `land_ticks` is the
+/// remaining squash timer: 7 on a landing, otherwise decaying by `dt_ticks`.
+pub fn advance_remote_ground(
+    was_airborne: bool,
+    land_ticks: f32,
+    dt_ticks: f32,
+    continuous: bool,
+    on_ground: bool,
+    vy: f32,
+) -> RemoteGround {
+    let airborne = remote_airborne(on_ground, vy);
+    let held = if continuous { land_ticks } else { 0.0 };
+    let mut ticks = (held - dt_ticks.max(0.0)).max(0.0);
+    let landed = continuous && was_airborne && !airborne;
+    if landed {
+        ticks = 7.0;
+    }
+    RemoteGround {
+        airborne,
+        on_ground: !airborne,
+        land_ticks: ticks,
+        landed,
+    }
+}
+
+/// Whether a snapshot last refreshed at `last_seen_frame` was observed in the
+/// frame immediately before `frame`, so an air/ground transition between the
+/// two was actually seen. A gap means the player was not drawn in between.
+fn seen_continuously(last_seen_frame: u64, frame: u64) -> bool {
+    frame.saturating_sub(last_seen_frame) <= 1
+}
+
+/// Drops remote snapshots that have not been drawn for
+/// `REMOTE_SNAPSHOT_TTL_FRAMES`, so a stale entity id (a replaced player, or
+/// an id reused by another entity) starts from a fresh snapshot. The local
+/// player's snapshot never expires here; `leave_world` clears everything.
+fn prune_remote_snapshots(s: &mut ModState) {
+    let frame = s.frame_id;
+    s.players.retain(|_, p| {
+        p.is_local || frame.saturating_sub(p.last_seen_frame) < REMOTE_SNAPSHOT_TTL_FRAMES
+    });
+}
+
 /// Runs once per frame before the world is drawn: refreshes the local player
 /// snapshot and steps the landing timer.
 pub fn frame(host: &mut dyn ClientHost, elapsed: Duration) {
@@ -364,9 +472,16 @@ pub fn frame(host: &mut dyn ClientHost, elapsed: Duration) {
         with(leave_world);
         return;
     };
-    // A new frame's arm observation table; `get_arm_pose` fills it during this
-    // frame's humanoid extraction, before any player model is posed.
-    with(|s| s.arm.clear());
+    // A new frame: advance the frame counter, start the item-use observation
+    // table empty (`get_arm_pose` fills it during this frame's humanoid
+    // extraction, before any player model is posed) and expire remote
+    // snapshots that have not been drawn for a while.
+    let frame = with(|s| {
+        s.arm.clear();
+        s.frame_id = s.frame_id.wrapping_add(1);
+        prune_remote_snapshots(s);
+        s.frame_id
+    });
     if host.playing() {
         load_config(host);
     }
@@ -406,6 +521,7 @@ pub fn frame(host: &mut dyn ClientHost, elapsed: Duration) {
         st.valid = true;
         st.id = id;
         st.is_local = true;
+        st.last_seen_frame = frame;
         st.on_ground = on_ground;
         st.sprinting = sprinting;
         st.health_frac = health_frac;
@@ -418,17 +534,25 @@ pub fn frame(host: &mut dyn ClientHost, elapsed: Duration) {
         st.use_animation = UseAnimation::None;
         st.swinging = false;
         st.hurt = (hurt_ticks.clamp(0, 4) as f32) / 4.0;
+        st.death_time = 0;
         st.riding = riding;
         st.climbing = climbing;
         st.was_airborne = !on_ground;
-        st.falling = false;
         st.land = (st.land_ticks / 7.0).powi(2);
     });
 }
 
 /// Refreshes one rendered player from `render_player_pre` (before the model
-/// is posed). `hurt_time` is the rendered player's `hurtTime` (`MobRender`).
-pub fn player_pre(host: &dyn ClientHost, id: u32, local: bool, hurt_time: i32) {
+/// is posed). `on_ground`, `death_time` and `hurt_time` are the rendered
+/// player's `MobRender` fields (`.on_ground`, `.death_time`, `.hurt_time`).
+pub fn player_pre(
+    host: &dyn ClientHost,
+    id: u32,
+    on_ground: bool,
+    death_time: i32,
+    local: bool,
+    hurt_time: i32,
+) {
     let hurt = (hurt_time.clamp(0, 4) as f32) / 4.0;
     // `get_arm_pose` ran during this frame's extraction, before this hook.
     let obs = arm_observation(id);
@@ -436,6 +560,7 @@ pub fn player_pre(host: &dyn ClientHost, id: u32, local: bool, hurt_time: i32) {
         with(|s| {
             if let Some(st) = s.players.get_mut(&id) {
                 st.hurt = hurt;
+                st.death_time = death_time;
                 let inputs = use_inputs(st, true, obs);
                 store_use_inputs(st, inputs);
             }
@@ -445,37 +570,44 @@ pub fn player_pre(host: &dyn ClientHost, id: u32, local: bool, hurt_time: i32) {
     let entity = host.entity(id);
     let velocity = entity.and_then(|e| e.velocity(host)).unwrap_or([0.0; 3]);
     let vy = velocity[1] as f32;
-    let horizontal = (velocity[0] * velocity[0] + velocity[2] * velocity[2]).sqrt() as f32;
     let riding = entity.and_then(|e| e.is_passenger(host)).unwrap_or(false);
     with(|s| {
         let dt = s.dt_ticks;
+        let frame = s.frame_id;
         let st = s.players.entry(id).or_insert_with(|| PlayerState {
             id,
             ..PlayerState::default()
         });
-        if !st.valid || st.is_local {
+        let fresh = !st.valid || st.is_local;
+        if fresh {
             *st = PlayerState {
                 valid: true,
                 id,
+                last_seen_frame: frame,
                 ..PlayerState::default()
             };
         }
-        // The client does sync an on-ground flag for other players
-        // (`MobRender.on_ground`), but this path does not use it yet: vertical
-        // velocity tells a jump (rising) from a fall (falling); the fall latch
-        // ends at the landing velocity and starts the squash.
-        if vy < -0.06 {
-            st.falling = true;
-        } else if st.falling && vy > -0.02 {
-            st.falling = false;
-            st.land_ticks = 7.0;
-        }
-        let air = vy > 0.045 || vy < -0.06 || st.falling;
-        // Sprinting is not synced for other players either: walking is about
-        // 0.216 blocks/tick, sprinting about 0.28.
-        let sprint = horizontal > 0.25;
-        st.on_ground = !air;
-        st.sprinting = sprint;
+        // The client syncs another player's ground flag (`MobRender.on_ground`,
+        // from the server's move packets); it is fused with the vertical
+        // velocity for jump, fall and landing. A player who was not drawn in
+        // the previous frame (first sight, or back after leaving the view)
+        // starts fresh: transient air/landing state is dropped and no squash
+        // is started across the gap. Sprinting for another player is read from
+        // the limb speed in `anim.rs`; no sprint field is kept here for them.
+        let continuous = !fresh && seen_continuously(st.last_seen_frame, frame);
+        let ground = advance_remote_ground(
+            st.was_airborne,
+            st.land_ticks,
+            dt,
+            continuous,
+            on_ground,
+            vy,
+        );
+        st.last_seen_frame = frame;
+        st.was_airborne = ground.airborne;
+        st.land_ticks = ground.land_ticks;
+        st.on_ground = ground.on_ground;
+        st.land = (st.land_ticks / 7.0).powi(2);
         st.velocity_y = vy;
         // Item use and swing state for another player come from this frame's
         // `get_arm_pose` observation; with none, nothing is in use and no
@@ -484,10 +616,9 @@ pub fn player_pre(host: &dyn ClientHost, id: u32, local: bool, hurt_time: i32) {
         store_use_inputs(st, inputs);
         st.health_frac = 1.0;
         st.hurt = hurt;
+        st.death_time = death_time;
         st.riding = riding;
         st.climbing = false;
-        st.land_ticks = (st.land_ticks - dt).max(0.0);
-        st.land = (st.land_ticks / 7.0).powi(2);
     });
 }
 
@@ -686,5 +817,133 @@ mod tests {
         assert_eq!(u.use_hand, None);
         assert!(u.swinging);
         assert!(!u.main_arm_left);
+    }
+
+    #[test]
+    fn remote_airborne_fuses_the_synced_ground_flag_and_velocity() {
+        // The server says airborne: airborne even at the apex (vy ~ 0), where
+        // velocity alone would look grounded.
+        assert!(remote_airborne(false, 0.0));
+        assert!(remote_airborne(false, 0.42));
+        assert!(remote_airborne(false, -0.5));
+        // Grounded and still, or a landing: grounded even with a falling
+        // velocity (a move packet carrying on_ground=true on the landing).
+        assert!(!remote_airborne(true, 0.0));
+        assert!(!remote_airborne(true, -0.2));
+        assert!(!remote_airborne(true, -0.0784));
+        // A ground flag a packet behind the jump: a rising velocity still
+        // counts as airborne.
+        assert!(remote_airborne(true, 0.06));
+        assert!(!remote_airborne(true, REMOTE_RISE_VY));
+    }
+
+    #[test]
+    fn a_remote_jump_lands_once_and_the_squash_decays() {
+        // Standing: no landing, no squash, forever.
+        let mut was_air = false;
+        let mut ticks = 0.0;
+        for _ in 0..10 {
+            let g = advance_remote_ground(was_air, ticks, 1.0, true, true, 0.0);
+            assert!(!g.landed && g.on_ground && !g.airborne);
+            was_air = g.airborne;
+            ticks = g.land_ticks;
+            assert_eq!(ticks, 0.0);
+        }
+        // Jump: the ground flag turns false, so the rise and the apex (vy ~ 0,
+        // ground flag still false) both stay airborne; no landing yet.
+        let g = advance_remote_ground(was_air, ticks, 1.0, true, false, 0.42);
+        assert!(g.airborne && !g.on_ground && !g.landed);
+        was_air = g.airborne;
+        ticks = g.land_ticks;
+        let g = advance_remote_ground(was_air, ticks, 1.0, true, false, 0.0);
+        assert!(g.airborne && !g.landed, "the apex is not a landing");
+        was_air = g.airborne;
+        ticks = g.land_ticks;
+        let g = advance_remote_ground(was_air, ticks, 1.0, true, false, -0.5);
+        assert!(g.airborne && !g.landed);
+        was_air = g.airborne;
+        ticks = g.land_ticks;
+        // Landing: the synced flag is true while the packet's velocity is
+        // still falling. That is the landing frame: a full 7-tick squash.
+        let g = advance_remote_ground(was_air, ticks, 1.0, true, true, -0.2);
+        assert!(g.landed && g.on_ground && !g.airborne);
+        assert_eq!(g.land_ticks, 7.0);
+        assert_eq!(squash(g.land_ticks), 1.0);
+        was_air = g.airborne;
+        ticks = g.land_ticks;
+        // Grounded again: the squash decays over the next seven grounded ticks
+        // and nothing re-triggers it.
+        for expected in [6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.0] {
+            let g = advance_remote_ground(was_air, ticks, 1.0, true, true, 0.0);
+            assert!(!g.landed && g.on_ground);
+            assert_eq!(g.land_ticks, expected);
+            was_air = g.airborne;
+            ticks = g.land_ticks;
+        }
+        // A second landing restarts the squash.
+        let g = advance_remote_ground(true, 1.0, 1.0, true, true, -0.1);
+        assert!(g.landed);
+        assert_eq!(g.land_ticks, 7.0);
+    }
+
+    #[test]
+    fn a_remote_player_out_of_view_gets_no_landing_across_the_gap() {
+        // Last seen falling; the next observation is a player back on the
+        // ground (they fell and landed while out of view).
+        let g = advance_remote_ground(true, 0.0, 1.0, false, true, 0.0);
+        assert!(!g.landed, "no squash across a gap");
+        assert!(g.on_ground && !g.airborne);
+        assert_eq!(g.land_ticks, 0.0);
+        // A squash that was still decaying when the player left the view does
+        // not continue (or restart) on reappearance.
+        let g = advance_remote_ground(true, 5.0, 1.0, false, true, 0.0);
+        assert!(!g.landed && g.land_ticks == 0.0);
+        // Reappearing in the air: airborne again, and a following landing is
+        // then observed normally.
+        let g = advance_remote_ground(false, 0.0, 1.0, false, false, -0.4);
+        assert!(g.airborne && !g.landed);
+        let land = advance_remote_ground(g.airborne, g.land_ticks, 1.0, true, true, -0.1);
+        assert!(land.landed && land.land_ticks == 7.0);
+        // First sight mid-fall or on the ground never lands by itself.
+        assert!(!advance_remote_ground(false, 0.0, 1.0, false, true, -0.3).landed);
+        // A stale-airborne snapshot is not kept across a gap.
+        let g = advance_remote_ground(true, 7.0, 1.0, false, false, 0.0);
+        assert!(g.airborne && !g.landed && g.land_ticks == 0.0);
+    }
+
+    #[test]
+    fn continuity_is_only_the_immediately_preceding_frame() {
+        assert!(seen_continuously(10, 10));
+        assert!(seen_continuously(10, 11));
+        assert!(!seen_continuously(10, 12));
+        assert!(!seen_continuously(10, 600));
+    }
+
+    fn remote_snapshot(id: u32, last_seen_frame: u64) -> PlayerState {
+        PlayerState {
+            valid: true,
+            id,
+            is_local: false,
+            last_seen_frame,
+            ..PlayerState::default()
+        }
+    }
+
+    #[test]
+    fn unseen_remote_snapshots_expire_and_the_local_one_stays() {
+        let mut s = ModState::new();
+        s.frame_id = 1000;
+        s.players.insert(1, local_state(false, 0, None));
+        s.players.get_mut(&1).unwrap().last_seen_frame = 0; // stale, but local
+        s.players.insert(2, remote_snapshot(2, 1000));
+        s.players.insert(3, remote_snapshot(3, 1000 - 599));
+        s.players.insert(4, remote_snapshot(4, 1000 - 600));
+        s.players.insert(5, remote_snapshot(5, 1));
+        prune_remote_snapshots(&mut s);
+        assert!(s.players.contains_key(&1), "the local player never expires");
+        assert!(s.players.contains_key(&2));
+        assert!(s.players.contains_key(&3), "one frame short of the TTL");
+        assert!(!s.players.contains_key(&4), "at the TTL");
+        assert!(!s.players.contains_key(&5), "long out of view");
     }
 }
